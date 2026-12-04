@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>LastLogon.Forensics.Registry</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LastLogon.Forensics.Abstractions\LastLogon.Forensics.Abstractions.csproj" />
+  </ItemGroup>
+  <!-- Optional: pass -p:UseEzRegistry=true on Windows/online to enable EricZimmerman/Registry (.LOG1/.LOG2 replay) -->
+  <PropertyGroup Condition="'$(UseEzRegistry)' == 'true'">
+    <DefineConstants>$(DefineConstants);USE_EZ_REGISTRY</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseEzRegistry)' == 'true'">
+    <PackageReference Include="Registry" Version="1.5.2" />
+  </ItemGroup>
+</Project>

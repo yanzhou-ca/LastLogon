@@ -23,10 +23,11 @@ public static class LogonEventParser
         var root = document.Root ?? throw new FormatException("Event XML has no root element.");
         var system = root.Element(EventNamespace + "System")
             ?? throw new FormatException("Event XML has no System element.");
-        var eventId = int.Parse(
-            RequiredValue(system.Element(EventNamespace + "EventID")?.Value, "EventID"),
-            NumberStyles.Integer,
-            CultureInfo.InvariantCulture);
+        var eventIdText = RequiredValue(system.Element(EventNamespace + "EventID")?.Value, "EventID");
+        if (!int.TryParse(eventIdText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var eventId))
+        {
+            throw new FormatException($"Event XML has an invalid EventID: {eventIdText}.");
+        }
         var timeText = RequiredValue(
             system.Element(EventNamespace + "TimeCreated")?.Attribute("SystemTime")?.Value,
             "TimeCreated SystemTime");
@@ -71,9 +72,10 @@ public static class LogonEventParser
     private static int? ParseOptionalInt(IReadOnlyDictionary<string, string> data, string key)
     {
         var value = GetValue(data, key);
-        return string.IsNullOrEmpty(value)
-            ? null
-            : int.Parse(value, NumberStyles.Integer, CultureInfo.InvariantCulture);
+        if (string.IsNullOrEmpty(value)) return null;
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : throw new FormatException($"Event XML has an invalid {key}: {value}.");
     }
 
     private static string? GetPreferredValue(

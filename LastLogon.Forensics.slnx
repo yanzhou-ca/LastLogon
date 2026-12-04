@@ -1,0 +1,12 @@
+<Solution>
+  <Project Path="src/LastLogon.Forensics.Abstractions/LastLogon.Forensics.Abstractions.csproj" />
+  <Project Path="src/LastLogon.Forensics.Bundle/LastLogon.Forensics.Bundle.csproj" />
+  <Project Path="src/LastLogon.Forensics.Evtx/LastLogon.Forensics.Evtx.csproj" />
+  <Project Path="src/LastLogon.Forensics.Registry/LastLogon.Forensics.Registry.csproj" />
+  <Project Path="src/LastLogon.Forensics.Integrity/LastLogon.Forensics.Integrity.csproj" />
+  <Project Path="src/LastLogon.Forensics.Correlation/LastLogon.Forensics.Correlation.csproj" />
+  <Project Path="src/LastLogon.Forensics.Acquisition/LastLogon.Forensics.Acquisition.csproj" />
+  <Project Path="src/LastLogon.Forensics.Engine/LastLogon.Forensics.Engine.csproj" />
+  <Project Path="src/LastLogon.Cli/LastLogon.Cli.csproj" />
+  <Project Path="tests/LastLogon.Forensics.Tests/LastLogon.Forensics.Tests.csproj" />
+</Solution>

@@ -4,11 +4,11 @@
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>LastLogon</RootNamespace>
-    <Version>2.0.0</Version>
+    <Version>3.0.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\LastLogon.ico</ApplicationIcon>
-    <Platforms>x86;x64;ARM64</Platforms>
-    <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <!--
       The profile is chosen by the runtime identifier and not by the platform: with several
       runtime identifiers the build uses a platform specific output path, and a profile name
@@ -16,7 +16,6 @@
     -->
     <PublishProfile Condition="'$(PublishProfile)' == '' and '$(RuntimeIdentifier)' != ''">win-$(RuntimeIdentifier.Replace('win-','')).pubxml</PublishProfile>
     <UseWPF>true</UseWPF>
-    <EnableMsixTooling>true</EnableMsixTooling>
     <Nullable>enable</Nullable>
     <WindowsPackageType>None</WindowsPackageType>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -24,11 +23,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="LastLogon.Core\**;LastLogon.Tests\**" />
-    <Content Remove="LastLogon.Core\**;LastLogon.Tests\**" />
-    <EmbeddedResource Remove="LastLogon.Core\**;LastLogon.Tests\**" />
-    <None Remove="LastLogon.Core\**;LastLogon.Tests\**" />
-    <Page Remove="LastLogon.Core\**;LastLogon.Tests\**;MainWindow.xaml;LookupWindow.xaml" />
+    <Compile Remove="LastLogon.Core\**;LastLogon.Tests\**;src\**;tests\**" />
+    <Content Remove="LastLogon.Core\**;LastLogon.Tests\**;src\**;tests\**" />
+    <EmbeddedResource Remove="LastLogon.Core\**;LastLogon.Tests\**;src\**;tests\**" />
+    <None Remove="LastLogon.Core\**;LastLogon.Tests\**;src\**;tests\**" />
+    <Page Remove="LastLogon.Core\**;LastLogon.Tests\**;src\**;tests\**" />
   </ItemGroup>
 
   <!--
@@ -54,41 +53,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="Assets\SplashScreen.scale-200.png" />
-    <Content Include="Assets\LockScreenLogo.scale-200.png" />
-    <Content Include="Assets\Square150x150Logo.scale-200.png" />
-    <Content Include="Assets\Square44x44Logo.scale-200.png" />
-    <Content Include="Assets\Square44x44Logo.targetsize-24_altform-unplated.png" />
-    <Content Include="Assets\StoreLogo.png" />
-    <Content Include="Assets\Wide310x150Logo.scale-200.png" />
-  </ItemGroup>
-
-  <ItemGroup>
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 
-  <!--
-    Defining the "Msix" ProjectCapability here allows the Single-project MSIX Packaging
-    Tools extension to be activated for this project even if the Windows App SDK Nuget
-    package has not yet been restored.
-  -->
-  <ItemGroup Condition="'$(DisableMsixProjectCapabilityAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">
-    <ProjectCapability Include="Msix" />
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
-  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="LastLogon.Core\LastLogon.Core.csproj" />
+    <ProjectReference Include="src\LastLogon.Forensics.Engine\LastLogon.Forensics.Engine.csproj" />
   </ItemGroup>
-  <!--
-    Defining the "HasPackageAndPublishMenuAddedByProject" property here allows the Solution
-    Explorer "Package and Publish" context menu entry to be enabled for this project even if
-    the Windows App SDK Nuget package has not yet been restored.
-  -->
-  <PropertyGroup Condition="'$(DisableHasPackageAndPublishMenuAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">
-    <HasPackageAndPublishMenu>true</HasPackageAndPublishMenu>
-  </PropertyGroup>
 
   <!--
     Publish properties.

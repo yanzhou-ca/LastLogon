@@ -46,6 +46,7 @@ public sealed class LoginHistoryReader : ILoginHistorySource
         var records = new List<LoginRecord>();
         try
         {
+            using var sessionScope = _source.OpenSessionScope(computer);
             var cutShort = false;
             foreach (var xml in _source.ReadRecordXml(computer, log, sid, token))
             {

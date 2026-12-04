@@ -23,7 +23,7 @@ public static class AdComputerSearch
                 default: sb.Append(c); break;
             }
         }
-        return $"(&(objectCategory=computer)(name={sb}*))";
+        return $"(&(objectCategory=computer)(!(userAccountControl:1.2.840.113556.1.4.803:=2))(name={sb}*))";
     }
 
     public static Task<IReadOnlyList<string>> SearchAsync(string namePrefix, string? ouDistinguishedName, CancellationToken ct)
@@ -72,6 +72,9 @@ public static class AdComputerSearch
                     : FormAdvice,
                 nameof(ouDistinguishedName));
 
+        if (defaultNamingContext.Length > 0 && DomainComponents(SplitRelativeNames(dn)).Count == 0)
+            return $"{dn},{defaultNamingContext}";
+
         return dn;
     }
 
@@ -114,7 +117,7 @@ public static class AdComputerSearch
         rdns = new List<string>();
         if (string.IsNullOrWhiteSpace(dn) || dn.Length > 1024) return false;
         if (dn.Any(char.IsControl)) return false;
-        if (dn.Contains('/')) return false;                                  // server component
+        if (dn.Contains('/') || dn.Contains(';') || dn.Contains('+')) return false; // server component or alternate RDN separators
         if (dn.StartsWith("LDAP://", StringComparison.OrdinalIgnoreCase)) return false;
 
         rdns = SplitRelativeNames(dn);

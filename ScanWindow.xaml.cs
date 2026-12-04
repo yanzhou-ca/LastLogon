@@ -10,7 +10,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using LastLogon.Core;
+using LastLogon.Forensics.Acquisition;
+using LastLogon.Forensics.Engine;
 using Microsoft.Win32;
 
 namespace LastLogon;
@@ -20,22 +23,18 @@ public partial class ScanWindow : Window
     private readonly MainViewModel _vm;
     private readonly LogonHistoryViewModel _historyVm;
     private INotifyCollectionChanged? _observedResults;
+    private ForensicCaseReport? _forensicReport;
+    private bool _historyRangeEdited;
+    private bool _updatingHistoryBoxes;
     private const string LocalDateTimeFormat = "yyyy-MM-dd HH:mm";
 
     private const string StaleBoxHint =
         "Rows whose user was last on the computer more than this many days ago are marked stale. "
         + "A user who is logged in is never marked stale.";
 
-    // The least room the lists need before they stop being useful: the header and five rows of a
-    // profile table, or the events grid with the two panes under it in Logon history. The window
-    // is never allowed to be smaller than what these and the rest of the form add up to.
-    private const double ProfileResultsMinimum = 160;
-    private const double HistoryResultsMinimum = 224;
-
     // A list of computer names is a few kilobytes. A file far larger than that is the wrong file,
     // and loading it would freeze the window.
     private const long MaxListFileBytes = 1_000_000;
-    private const double LeastWindowHeight = 480;
 
     public ScanWindow()
     {
@@ -54,10 +53,11 @@ public partial class ScanWindow : Window
                 new SmbProfileFileSystem(),
                 connectionProbe: computer => ConnectionTest.Run(computer, ComputerTarget.AddressingMode),
                 loginHistory: new LoginHistoryReader(new WindowsLoginLogSource()),
-                resolveUserSid: WindowsUserSidResolver.ResolveAsync),
+                resolveUserSid: WindowsUserSidResolver.ResolveAsync,
+                portProbe: TcpPortProbe.ProbeAsync),
             dispatch);
         _historyVm = new LogonHistoryViewModel(
-            new LogonEventScanner(new WindowsLogonEventSource()),
+            new LogonEventScanner(new WindowsLogonEventSource(), portProbe: TcpPortProbe.ProbeAsync),
             dispatch);
 
         InitializeComponent();
@@ -139,8 +139,12 @@ public partial class ScanWindow : Window
             }
         };
 
-        Loaded += (_, _) => FocusFirstInput();
-        LayoutUpdated += (_, _) => UpdateMinimumHeight();
+        Loaded += async (_, _) =>
+        {
+            FocusFirstInput();
+            await ComputerTarget.WarmUpDnsDomainAsync();
+            UpdateComputerTargetHint();
+        };
     }
 
     /// <summary>
@@ -153,6 +157,7 @@ public partial class ScanWindow : Window
         if (Height > area.Height) Height = area.Height;
         if (Width > area.Width) Width = area.Width;
         if (MinWidth > area.Width) MinWidth = area.Width;
+        if (MinHeight > area.Height) MinHeight = area.Height;
     }
 
     /// <summary>
@@ -164,38 +169,6 @@ public partial class ScanWindow : Window
         var first = ByUserRadio.IsChecked == true ? UsernameBox : ComputersBox;
         FocusManager.SetFocusedElement(this, first);
         first.Focus();
-    }
-
-    /// <summary>
-    /// Keeps the window from being made smaller than its content needs. Everything above and below
-    /// the lists has a size of its own, and the lists get the rest; below this height the lower
-    /// part of the window would be cut off with no way to reach it.
-    /// </summary>
-    private void UpdateMinimumHeight()
-    {
-        if (!IsLoaded || RootGrid.ActualHeight <= 0) return;
-
-        var history = LogonHistoryRadio.IsChecked == true;
-        var results = history ? HistoryResultsMinimum : ProfileResultsMinimum;
-        if (!history && ResultDetailsPane.Visibility == Visibility.Visible)
-            results += ResultDetailsPane.ActualHeight + ResultDetailsPane.Margin.Top;
-
-        var rows = RootGrid.RowDefinitions;
-        if (Math.Abs(rows[3].MinHeight - results) > 0.5) rows[3].MinHeight = results;
-
-        var fixedRows = 0.0;
-        for (var i = 0; i < rows.Count; i++)
-        {
-            if (i != 3) fixedRows += rows[i].ActualHeight;
-        }
-
-        var margins = RootGrid.Margin.Top + RootGrid.Margin.Bottom;
-        var chrome = ActualHeight - RootGrid.ActualHeight - margins;
-        var wanted = Math.Max(LeastWindowHeight, Math.Ceiling(chrome + margins + fixedRows + results));
-
-        // A screen that is shorter than that cannot hold it however the window is sized.
-        var target = Math.Min(wanted, SystemParameters.WorkArea.Height);
-        if (Math.Abs(MinHeight - target) > 0.5) MinHeight = target;
     }
 
     private void BindResults()
@@ -220,23 +193,26 @@ public partial class ScanWindow : Window
 
     private void Mode_Changed(object sender, RoutedEventArgs e)
     {
-        if (HistoryPanel is null || ListButtons is null || UsernamePanel is null) return;
+        if (HistoryPanel is null || ListButtons is null || UsernamePanel is null || ForensicPanel is null) return;
 
-        var history = LogonHistoryRadio.IsChecked == true;
-        var byUser = !history && ByUserRadio.IsChecked == true;
-        if (!history) _vm.Mode = byUser ? LookupMode.ByUser : LookupMode.ByComputer;
+        var forensic = ForensicCaseRadio.IsChecked == true;
+        var history = !forensic && LogonHistoryRadio.IsChecked == true;
+        var byUser = !forensic && !history && ByUserRadio.IsChecked == true;
+        if (!forensic && !history) _vm.Mode = byUser ? LookupMode.ByUser : LookupMode.ByComputer;
 
-        ResultsHost.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
+        ResultsHost.Visibility = !forensic && !history ? Visibility.Visible : Visibility.Collapsed;
         HistoryResultsHost.Visibility = history ? Visibility.Visible : Visibility.Collapsed;
+        ForensicResultsHost.Visibility = forensic ? Visibility.Visible : Visibility.Collapsed;
         HistoryPanel.Visibility = history ? Visibility.Visible : Visibility.Collapsed;
+        ForensicPanel.Visibility = forensic ? Visibility.Visible : Visibility.Collapsed;
         UsernamePanel.Visibility = byUser ? Visibility.Visible : Visibility.Collapsed;
 
-        // A list of computers is typed in By user and in Logon history. By computer takes one name.
-        ListButtons.Visibility = byUser || history ? Visibility.Visible : Visibility.Collapsed;
-        ProfileNote.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
-        StaleSettingsPanel.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
-        OpenFolderButton.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
-        ComputersLabel.Text = history || byUser
+        // A list of computers is typed in By user, Logon history, and Forensic case acquisition.
+        ListButtons.Visibility = byUser || history || forensic ? Visibility.Visible : Visibility.Collapsed;
+        ProfileNote.Visibility = !forensic && !history ? Visibility.Visible : Visibility.Collapsed;
+        StaleSettingsPanel.Visibility = !forensic && !history ? Visibility.Visible : Visibility.Collapsed;
+        OpenFolderButton.Visibility = !forensic && !history ? Visibility.Visible : Visibility.Collapsed;
+        ComputersLabel.Text = forensic || history || byUser
             ? "Computers (short or full names, one per line, comma or space separated)"
             : "Computer name (short or full name)";
 
@@ -245,6 +221,23 @@ public partial class ScanWindow : Window
         HideValidation();
         if (history)
         {
+            if (!_historyRangeEdited)
+            {
+                var now = DateTimeOffset.Now;
+                _historyVm.EndLocal = now;
+                _historyVm.StartLocal = now.AddDays(-3);
+                _updatingHistoryBoxes = true;
+                try
+                {
+                    HistoryStartBox.Text = _historyVm.StartLocal.ToString(LocalDateTimeFormat, CultureInfo.InvariantCulture);
+                    HistoryEndBox.Text = _historyVm.EndLocal.ToString(LocalDateTimeFormat, CultureInfo.InvariantCulture);
+                }
+                finally
+                {
+                    _updatingHistoryBoxes = false;
+                }
+            }
+
             ApplyHistoryFilters();
             StatusLabel.Text = _historyVm.StatusText;
             UpdateHistoryEmptyState();
@@ -343,7 +336,10 @@ public partial class ScanWindow : Window
         }
 
         if (sender == HistoryStartBox || sender == HistoryEndBox)
+        {
+            if (!_updatingHistoryBoxes) _historyRangeEdited = true;
             HideValidation(ValidationField.TimeRange);
+        }
 
         _vm?.ClearValidation();
         _historyVm?.ClearValidation();
@@ -440,7 +436,7 @@ public partial class ScanWindow : Window
         }
 
         var allShort = computers.All(InputParser.IsShortComputerName);
-        var domain = ComputerTarget.DnsDomain;
+        var domain = ComputerTarget.CachedDnsDomain;
         var qualified = allShort
                         && domain.Length > 0
                         && ComputerTarget.AddressingMode == ComputerTarget.Addressing.DomainQualified;
@@ -529,7 +525,7 @@ public partial class ScanWindow : Window
         ScanButton.IsEnabled = !isScanning;
         CancelButton.IsEnabled = isScanning;
         Progress.Visibility = isScanning ? Visibility.Visible : Visibility.Hidden;
-        ByComputerRadio.IsEnabled = ByUserRadio.IsEnabled = LogonHistoryRadio.IsEnabled = !isScanning;
+        ByComputerRadio.IsEnabled = ByUserRadio.IsEnabled = LogonHistoryRadio.IsEnabled = ForensicCaseRadio.IsEnabled = !isScanning;
         UpdateProgress();
     }
 
@@ -563,7 +559,9 @@ public partial class ScanWindow : Window
     }
 
     private bool HasRows()
-        => LogonHistoryRadio.IsChecked == true ? _historyVm.FilteredEvents.Count > 0 : _vm.Results.Count > 0;
+        => ForensicCaseRadio.IsChecked == true
+            ? _forensicReport is not null
+            : LogonHistoryRadio.IsChecked == true ? _historyVm.FilteredEvents.Count > 0 : _vm.Results.Count > 0;
 
     private void ResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -752,10 +750,102 @@ public partial class ScanWindow : Window
         }
     }
 
+    private async void OpenBundle_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Open evidence bundle (manifest.json) or offline artifact folder" };
+        if (dialog.ShowDialog(this) != true) return;
+
+        StatusLabel.Text = "Analyzing forensic evidence…";
+        try
+        {
+            var report = await Task.Run(() => ForensicCaseEngine.Analyze(dialog.FolderName));
+            DisplayForensicReport(report);
+        }
+        catch (Exception ex)
+        {
+            StatusLabel.Text = "Could not analyze folder: " + ex.Message;
+        }
+    }
+
+    private async void AcquireBundle_Click(object sender, RoutedEventArgs e)
+    {
+        IReadOnlyList<string> computers;
+        try
+        {
+            computers = InputParser.ParseComputers(ComputersBox.Text);
+        }
+        catch (FormatException ex)
+        {
+            ShowValidation(new ValidationIssue(ValidationField.Computers, ex.Message));
+            return;
+        }
+
+        if (computers.Count == 0)
+        {
+            ShowValidation(new ValidationIssue(ValidationField.Computers, "Enter at least one computer name to acquire."));
+            return;
+        }
+
+        var dialog = new OpenFolderDialog { Title = "Choose destination folder for the SHA-256 evidence bundle" };
+        if (dialog.ShowDialog(this) != true) return;
+
+        var caseId = "CASE-" + DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        StatusLabel.Text = $"Acquiring read-only .evtx artifacts from {Plural.Count(computers.Count, "computer")}…";
+        try
+        {
+            var (results, report) = await ForensicCaseEngine.AcquireAndAnalyzeAsync(
+                computers, dialog.FolderName, caseId, System.Threading.CancellationToken.None);
+            var acquired = results.Count(r => r.Status == ArtifactAcquireStatus.Acquired);
+            DisplayForensicReport(report);
+            StatusLabel.Text = $"Acquired {acquired} artifact(s) into {dialog.FolderName}. " + StatusLabel.Text;
+        }
+        catch (Exception ex)
+        {
+            StatusLabel.Text = "Acquisition failed: " + ex.Message;
+        }
+    }
+
+    private void DisplayForensicReport(ForensicCaseReport report)
+    {
+        _forensicReport = report;
+        ForensicSessionsGrid.ItemsSource = report.Sessions;
+        ForensicIntegrityGrid.ItemsSource = report.IntegrityFindings;
+        IntegrityBannerText.Text = report.IntegrityBannerText;
+        IntegrityBanner.Visibility = Visibility.Visible;
+        if (report.HasCriticalIntegrityAlerts)
+        {
+            IntegrityBanner.Background = new SolidColorBrush(Color.FromRgb(0xFD, 0xEC, 0xEA));
+            IntegrityBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(0xD9, 0x30, 0x25));
+        }
+        else if (report.HasAnyIntegrityAlerts)
+        {
+            IntegrityBanner.Background = new SolidColorBrush(Color.FromRgb(0xFE, 0xF7, 0xE0));
+            IntegrityBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(0xF9, 0xAB, 0x00));
+        }
+        else
+        {
+            IntegrityBanner.Background = new SolidColorBrush(Color.FromRgb(0xE6, 0xF4, 0xEA));
+            IntegrityBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x8E, 0x3E));
+        }
+
+        StatusLabel.Text = $"Done. Case '{report.CaseId}': {report.Entries.Count} event(s), {report.Sessions.Count} session(s), {report.IntegrityFindings.Count} integrity finding(s).";
+        UpdateResultActions();
+    }
+
     private void Export_Click(object sender, RoutedEventArgs e)
     {
         try
         {
+            if (ForensicCaseRadio.IsChecked == true && _forensicReport is not null)
+            {
+                var folderDialog = new OpenFolderDialog { Title = "Choose folder for DFIR reports (CSV, JSONL, integrity, sessions)" };
+                if (folderDialog.ShowDialog(this) != true) return;
+
+                ForensicCaseEngine.WriteReports(_forensicReport, folderDialog.FolderName);
+                StatusLabel.Text = $"Exported DFIR reports for '{_forensicReport.CaseId}' to {folderDialog.FolderName}.";
+                return;
+            }
+
             if (LogonHistoryRadio.IsChecked == true)
             {
                 var historyDialog = new SaveFileDialog

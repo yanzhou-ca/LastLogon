@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>LastLogon.Forensics.Engine</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LastLogon.Forensics.Abstractions\LastLogon.Forensics.Abstractions.csproj" />
+    <ProjectReference Include="..\LastLogon.Forensics.Bundle\LastLogon.Forensics.Bundle.csproj" />
+    <ProjectReference Include="..\LastLogon.Forensics.Evtx\LastLogon.Forensics.Evtx.csproj" />
+    <ProjectReference Include="..\LastLogon.Forensics.Registry\LastLogon.Forensics.Registry.csproj" />
+    <ProjectReference Include="..\LastLogon.Forensics.Integrity\LastLogon.Forensics.Integrity.csproj" />
+    <ProjectReference Include="..\LastLogon.Forensics.Correlation\LastLogon.Forensics.Correlation.csproj" />
+    <ProjectReference Include="..\LastLogon.Forensics.Acquisition\LastLogon.Forensics.Acquisition.csproj" />
+  </ItemGroup>
+</Project>

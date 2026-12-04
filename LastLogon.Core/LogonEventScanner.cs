@@ -55,6 +55,7 @@ public sealed class LogonEventScanner : ILogonEventScanner
     private static readonly TimeSpan ReaderShutdownGrace = TimeSpan.FromSeconds(30);
 
     private readonly ILogonEventSource _source;
+    private readonly Func<string, int, CancellationToken, Task<PortProbeOutcome>>? _portProbe;
     private readonly int _maxParallel;
     private readonly TimeSpan _perComputerTimeout;
     private readonly int _maxEventsPerComputer;
@@ -63,7 +64,8 @@ public sealed class LogonEventScanner : ILogonEventScanner
         ILogonEventSource source,
         int maxParallel = 4,
         TimeSpan? perComputerTimeout = null,
-        int maxEventsPerComputer = 50_000)
+        int maxEventsPerComputer = 50_000,
+        Func<string, int, CancellationToken, Task<PortProbeOutcome>>? portProbe = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxParallel);
@@ -76,6 +78,7 @@ public sealed class LogonEventScanner : ILogonEventScanner
         }
 
         _source = source;
+        _portProbe = portProbe;
         _maxParallel = maxParallel;
         _perComputerTimeout = timeout;
         _maxEventsPerComputer = maxEventsPerComputer;
@@ -137,6 +140,16 @@ public sealed class LogonEventScanner : ILogonEventScanner
 
         try
         {
+            if (_portProbe is not null && await _portProbe(computer, TcpPortProbe.RpcPort, scanCancellationToken) != PortProbeOutcome.Open)
+            {
+                writer.TryWrite(new LogonComputerCompleted(
+                    computer,
+                    LogonQueryStatus.Offline,
+                    "The computer is unreachable (RPC port 135 unreachable). Check that it is on and that the Remote Event Log Management firewall rules are enabled on it.",
+                    0));
+                return;
+            }
+
             // A separate source for the timeout keeps "the query ran out of time" apart from
             // "the operator cancelled the scan": both cancel the same linked token.
             using var timeoutSource = new CancellationTokenSource(_perComputerTimeout);

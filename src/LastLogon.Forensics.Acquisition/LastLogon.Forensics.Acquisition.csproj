@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>LastLogon.Forensics.Acquisition</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LastLogon.Forensics.Abstractions\LastLogon.Forensics.Abstractions.csproj" />
+    <ProjectReference Include="..\LastLogon.Forensics.Bundle\LastLogon.Forensics.Bundle.csproj" />
+  </ItemGroup>
+</Project>

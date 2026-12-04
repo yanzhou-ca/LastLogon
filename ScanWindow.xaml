@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:LastLogon"
         Title="LastLogon" Icon="Assets/LastLogon.ico"
-        Width="1100" Height="760" MinWidth="1060" MinHeight="480"
+        Width="1100" Height="760" MinWidth="1060" MinHeight="560"
         WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI" FontSize="13"
         TextOptions.TextFormattingMode="Display"
@@ -55,7 +55,8 @@
                             <Run Text="By user" /><Run Text=": which computers did this user use" Foreground="{DynamicResource CaptionBrush}" />
                         </TextBlock>
                     </RadioButton>
-                    <RadioButton x:Name="LogonHistoryRadio" Content="Logon history" Checked="Mode_Changed" />
+                    <RadioButton x:Name="LogonHistoryRadio" Content="Logon history" Margin="0,0,24,0" Checked="Mode_Changed" />
+                    <RadioButton x:Name="ForensicCaseRadio" Content="Forensic case (DFIR)" Checked="Mode_Changed" />
                 </StackPanel>
             </GroupBox>
 
@@ -186,6 +187,19 @@
                     <TextBlock x:Name="HistoryTimeErrorLabel" Style="{StaticResource ValidationMessage}"
                                Visibility="Hidden" AutomationProperties.LiveSetting="Assertive" />
                 </Grid>
+            </StackPanel>
+
+            <StackPanel x:Name="ForensicPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="OpenBundleButton" Content="Open bundle / folder…" Click="OpenBundle_Click" Margin="0,0,8,0"
+                            ToolTip="Open an evidence bundle (manifest.json) or an offline folder of .evtx / .xml / .reg files." />
+                    <Button x:Name="AcquireBundleButton" Content="Acquire from computers…" Click="AcquireBundle_Click"
+                            ToolTip="Read-only SMB acquisition of raw .evtx logs into a SHA-256 evidence bundle, then analyze offline." />
+                </StackPanel>
+                <Border x:Name="IntegrityBanner" Visibility="Collapsed" Margin="0,8,0,0" Padding="10,6" CornerRadius="4"
+                        BorderThickness="1" BorderBrush="#D0D7DE" Background="#F6F8FA">
+                    <TextBlock x:Name="IntegrityBannerText" TextWrapping="Wrap" FontWeight="SemiBold" />
+                </Border>
             </StackPanel>
         </StackPanel>
 
@@ -420,6 +434,40 @@
                     </Grid>
                 </GroupBox>
             </Grid>
+        </Grid>
+
+        <!-- Row 3 in Forensic case (DFIR): reconstructed sessions and integrity findings. -->
+        <Grid x:Name="ForensicResultsHost" Grid.Row="3" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="3*" MinHeight="140" />
+                <RowDefinition Height="2*" MinHeight="100" />
+            </Grid.RowDefinitions>
+            <GroupBox Grid.Row="0" Header="Reconstructed sessions" Margin="0,0,0,8">
+                <DataGrid x:Name="ForensicSessionsGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                          SelectionMode="Extended" SelectionUnit="FullRow" CanUserSortColumns="True">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Host" Width="120" Binding="{Binding Host}" />
+                        <DataGridTextColumn Header="Account" Width="140" Binding="{Binding AccountName}" />
+                        <DataGridTextColumn Header="Source IP" Width="120" Binding="{Binding SourceIp}" />
+                        <DataGridTextColumn Header="RDP" Width="56" Binding="{Binding IsRdp}" />
+                        <DataGridTextColumn Header="Start (local)" Width="150" Binding="{Binding StartUtc, Converter={StaticResource LocalTimeTextConverter}}" />
+                        <DataGridTextColumn Header="End (local)" Width="150" Binding="{Binding EndUtc, Converter={StaticResource LocalTimeTextConverter}}" />
+                        <DataGridTextColumn Header="End reason" Width="*" Binding="{Binding EndReason}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </GroupBox>
+            <GroupBox Grid.Row="1" Header="Integrity &amp; anti-forensics findings">
+                <DataGrid x:Name="ForensicIntegrityGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                          SelectionMode="Extended" SelectionUnit="FullRow" CanUserSortColumns="True">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Severity" Width="90" Binding="{Binding Severity}" />
+                        <DataGridTextColumn Header="Kind" Width="150" Binding="{Binding Kind}" />
+                        <DataGridTextColumn Header="Host" Width="110" Binding="{Binding Host}" />
+                        <DataGridTextColumn Header="Channel" Width="160" Binding="{Binding Channel}" />
+                        <DataGridTextColumn Header="Details" Width="*" Binding="{Binding Details}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </GroupBox>
         </Grid>
 
         <!-- Row 4: what happened, and how far a running scan has got. The bar keeps its space when hidden, so the text never moves. -->

@@ -23,9 +23,9 @@ public record ProfileResult(
     /// </summary>
     public int? DaysAgo => Login is { } login
         ? login.DaysAgo(DateTimeOffset.UtcNow)?.Days
-        : LastActivity is null ? null : (int)(DateTime.Now - LastActivity.Value).TotalDays;
+        : LastActivity is null ? null : Math.Max(0, (int)(DateTime.Now - LastActivity.Value).TotalDays);
 
-    public string LastActivityText => LastActivity?.ToString("yyyy-MM-dd HH:mm") ?? "";
+    public string LastActivityText => LastActivity?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "";
 
     /// <summary>The days as text, with a plus sign when only a lower bound is known ("185+").</summary>
     public string DaysAgoText
@@ -39,7 +39,7 @@ public record ProfileResult(
                     : "";
             }
 
-            return DaysAgo?.ToString() ?? "";
+            return DaysAgo?.ToString(CultureInfo.InvariantCulture) ?? "";
         }
     }
 

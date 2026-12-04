@@ -79,10 +79,10 @@ public class MainViewModelTests
     public async Task Scan_ByComputer_NamesTheEntryThatIsNotAComputerName()
     {
         var (vm, _) = Make();
-        vm.ComputersText = "pc1 pc_2 pc3";
+        vm.ComputersText = "pc1 pc!2 pc3";
         await vm.ScanAsync();
         Assert.Equal(ValidationField.Computers, vm.Validation?.Field);
-        Assert.Contains("pc_2", vm.Validation!.Message);
+        Assert.Contains("pc!2", vm.Validation!.Message);
     }
 
     [Fact]

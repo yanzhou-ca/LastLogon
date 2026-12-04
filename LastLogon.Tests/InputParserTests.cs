@@ -11,6 +11,7 @@ public class InputParserTests
     [InlineData("a")]
     [InlineData("pc01.corp.example")]
     [InlineData("pc01.corp.example.com")]
+    [InlineData("pc_01")]
     public void IsValidComputerName_AcceptsHostNames(string name)
         => Assert.True(InputParser.IsValidComputerName(name));
 
@@ -20,7 +21,6 @@ public class InputParserTests
     [InlineData("attacker:445")]
     [InlineData("-pc01")]
     [InlineData("pc01-")]
-    [InlineData("pc_01")]
     [InlineData("pc01.")]
     [InlineData(".pc01")]
     [InlineData("pc..01")]
@@ -65,10 +65,10 @@ public class InputParserTests
     [Fact]
     public void ParseComputers_NamesTheEntryThatIsNotAComputerName()
     {
-        var error = Assert.Throws<FormatException>(() => InputParser.ParseComputers("pc01 pc_02 pc03"));
+        var error = Assert.Throws<FormatException>(() => InputParser.ParseComputers("pc01 pc!02 pc03"));
 
-        Assert.Contains("pc_02", error.Message);
-        Assert.Contains("letters, digits and hyphens", error.Message);
+        Assert.Contains("pc!02", error.Message);
+        Assert.Contains("letters, digits, hyphens and underscores", error.Message);
     }
 
     [Fact]

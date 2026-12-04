@@ -2,6 +2,39 @@
 
 All notable changes to LastLogon are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.0.0] - 2026-12-04
+
+This is a new major version because LastLogon is now published for 64-bit x64 Windows only: there are no x86 or ARM64 builds any more. It also adds a fourth lookup, **Forensic case (DFIR)**, and a command-line tool for the same work.
+
+### Added
+
+- **Forensic case (DFIR)** lookup. **Acquire from computers…** copies the Security, System, User Profile Service and Remote Desktop event logs of each computer, read-only over its `C$` share, into an evidence folder, records the SHA-256 hash of each file in `manifest.json`, and analyses them. **Open bundle / folder…** analyses an evidence folder made earlier, or a folder of `.evtx`, `.xml` or `.reg` files.
+- The analysis rebuilds sessions (account, source address, whether it was Remote Desktop, start, end and why it ended) and lists integrity findings: a cleared Security or System log, gaps in the event record numbers, long silent stretches, a clock that went back, and an evidence file that is missing or whose hash no longer matches. A banner above the tables shows how serious the findings are. **Export** writes `timeline.csv`, `timeline.jsonl`, `integrity.json` and `sessions.json` to a folder.
+- `LastLogon.Cli`, a command-line tool with `acquire`, `verify`, `analyze` and `correlate`. `correlate` lists which computers an account or a source address reached, in order, and groups bursts of failed logons.
+- Binary `.evtx` files and registry hives are read with Eric Zimmerman's `evtx` and `Registry` libraries (MIT). They are included when the project is built with `-p:UseEzEvtx=true -p:UseEzRegistry=true`, as the published executables are. Without them, only event XML and `.reg` exports can be analysed.
+- `scripts/domain-probe.ps1`, a read-only PowerShell probe that checks on a few real computers what the tool can reach with and without elevation, and can save anonymised snapshots.
+
+### Changed
+
+- Each computer is first checked with a connection to port 445 (profiles) or 135 (event logs) that gives up after 1.5 seconds. A computer that is off or behind a firewall is reported as Offline at once instead of holding a scan slot for 20 to 45 seconds.
+- The window opens without waiting for the domain name to be looked up. A lookup that fails, for example before the VPN is connected, is tried again later instead of being kept for the session.
+- In By computer, the access lists of the profile folders and the login records are read at the same time, and each event log is read over one connection instead of several.
+- When a list of computers is scanned, a computer that denies access is no longer tried under both of its names (the "Tried:" detail). That check now runs only when one computer is scanned, so it cannot slow down a long list.
+- **Load from AD…** leaves out disabled computer accounts. An OU typed without its `DC=` part is completed with the domain's, and an OU name that contains `;` or `+` is refused.
+- Computer names may contain underscores. `localhost` is used as it is instead of being completed with the domain name.
+- Logon history opens with the last three days as its range, unless you have changed the range.
+- In Logon history, the **Local** and **Domain** filters leave out computer accounts (names ending in `$`). **Local** now finds local accounts on a computer entered by its full name or with a name longer than 15 characters. Lock, unlock and logoff events (4800, 4801, 4647), which carry no logon type, count as Interactive.
+- Dates and day counts in the tables and the CSV export look the same whatever the language settings of Windows, and Days ago is never negative.
+- The window has a fixed smallest height again (560, or the height of the screen if that is less) instead of one that follows its content.
+- An event whose ID or a numeric field cannot be read is reported with the name and value of that field.
+
+### Removed
+
+- The x86 and ARM64 builds and their publish profiles.
+- The MSIX packaging files (`Package.appxmanifest` and its logos) and the MSIX tooling in the project, which were not used, and the unused `MainWindow.xaml` and `LookupWindow.xaml`.
+- `docs/publishing.md`. The README lists the two publish commands.
+- The NuGet lock files.
+
 ## [2.0.0] - 2026-11-16
 
 This is a new major version because the tables of By computer and By user have different columns: **Last profile activity** is now **Last logout**, the Source column is gone, and Last login and Logged in now are new. The CSV export keeps its seven columns in their old order and adds five after them.

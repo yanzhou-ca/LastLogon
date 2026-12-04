@@ -68,6 +68,12 @@ public sealed record LoginHistory(IReadOnlyList<LoginRecord> Records, IReadOnlyL
 public interface ILoginLogSource
 {
     /// <summary>
+    /// Opens an optional reusable session scope for reading one computer's event log so multiple queries
+    /// (records, oldest record, presence check) reuse a single RPC connection instead of opening 4-6 sessions.
+    /// </summary>
+    IDisposable OpenSessionScope(string computer) => EmptyScope.Instance;
+
+    /// <summary>
     /// The login and logout records of the log as event XML, newest first, and only those of the user with
     /// <paramref name="sid"/> when one is given. Stops reading when the token is cancelled.
     /// </summary>
@@ -75,6 +81,12 @@ public interface ILoginLogSource
 
     /// <summary>The time of the oldest record of the log, of any kind, or null when the log is empty.</summary>
     DateTimeOffset? ReadOldestRecordTime(string computer, LoginLog log, CancellationToken cancellationToken);
+
+    private sealed class EmptyScope : IDisposable
+    {
+        public static readonly EmptyScope Instance = new();
+        public void Dispose() { }
+    }
 }
 
 /// <summary>Reads the login history of a computer. <see cref="LoginHistoryReader"/> is the implementation.</summary>

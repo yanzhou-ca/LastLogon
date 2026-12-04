@@ -37,7 +37,7 @@ Working with the results:
 ## Requirements
 
 - Windows 10 or 11, 64-bit.
-- The **.NET 10 Desktop Runtime** for the framework-dependent download. A computer that has only the .NET 8 runtime cannot start it. Microsoft supports .NET 10 until 14 November 2028. The self-contained build in [docs/publishing.md](docs/publishing.md) avoids needing the runtime.
+- The **.NET 10 Desktop Runtime** for the framework-dependent download (~0.4 MB). Microsoft supports .NET 10 until 14 November 2028. The self-contained `standalone-win-x64` build (~55–60 MB) bundles the runtime.
 - Run the tool as an administrator. The account you use needs administrator rights on each target computer.
 - For the login times in **By computer** and **By user**, the target computers need the *Remote Event Log Management* firewall rules enabled. No audit policy is needed. Without the rules both lookups still work and show what they showed before, with the rows marked Approximate and the reason in Details.
 - For **Logon history**, the same firewall rules, and logon auditing turned on.
@@ -48,25 +48,30 @@ Get the latest build from the [Releases](https://github.com/yanzhou-ca/LastLogon
 
 The executable is not code-signed, so Windows SmartScreen may warn the first time you start it.
 
-## Build from source
+## Build and publish
 
-You need the .NET 10 SDK on Windows.
+You need the .NET 10 SDK on Windows (x64).
 
 ```powershell
-dotnet restore LastLogon.slnx --use-lock-file
-dotnet build LastLogon.slnx -c Release --no-restore
+dotnet build LastLogon.slnx -c Release
 dotnet test LastLogon.Tests/LastLogon.Tests.csproj
-dotnet publish LastLogon.csproj -c Release -p:Platform=x64 -r win-x64 --no-restore
-```
 
-The published file is written to `publish\win-x64\LastLogon.exe`. [docs/publishing.md](docs/publishing.md) describes the other publish profiles, including a self-contained build that needs no runtime.
+# Framework-dependent single file (~0.4 MB) -> publish\win-x64\LastLogon.exe
+dotnet publish LastLogon.csproj -c Release -p:Platform=x64 -r win-x64
+
+# Self-contained single file (~55-60 MB, no runtime needed) -> publish\win-x64-standalone\LastLogon.exe
+dotnet publish LastLogon.csproj -c Release -p:PublishProfile=standalone-win-x64
+
+# Generate SHA-256 hash for GitHub Release notes
+Get-FileHash publish\win-x64\LastLogon.exe -Algorithm SHA256
+```
 
 ## Project layout
 
-- `LastLogon.Core/`: the scanning and filtering logic, with no user interface.
-- `ScanWindow.xaml` and `ScanWindow.xaml.cs`: the WPF window. `AdDialog.xaml` is the Active Directory search, and `Styles.xaml` holds the look the two share.
-- `LastLogon.Tests/`: the unit tests.
-- `docs/`: the publishing guide and the sample screenshot.
+- `LastLogon.Core/`: scanning, port pre-checks, event-log reading and filtering logic, with no user interface.
+- `ScanWindow.xaml` and `ScanWindow.xaml.cs`: the WPF window (`AdDialog.xaml` for Active Directory search, `Styles.xaml` for shared styling).
+- `LastLogon.Tests/`: unit tests.
+- `scripts/domain-probe.ps1`: read-only domain verification probe and anonymized snapshot collector.
 
 ## Behaviour and limits
 

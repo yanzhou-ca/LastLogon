@@ -356,13 +356,13 @@ public class LogonHistoryViewModelTests
     public async Task ScanAsync_NamesTheEntryThatIsNotAComputerName()
     {
         var scanner = new FakeScanner((_, _, _, _) => Updates());
-        var viewModel = new LogonHistoryViewModel(scanner) { ComputersText = "pc01 pc_02" };
+        var viewModel = new LogonHistoryViewModel(scanner) { ComputersText = "pc01 pc!02" };
 
         await viewModel.ScanAsync();
 
         Assert.Equal(0, scanner.CallCount);
         Assert.Equal(ValidationField.Computers, viewModel.Validation?.Field);
-        Assert.Contains("pc_02", viewModel.Validation!.Message);
+        Assert.Contains("pc!02", viewModel.Validation!.Message);
     }
 
     [Fact]

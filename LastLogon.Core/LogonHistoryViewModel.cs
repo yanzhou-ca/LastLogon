@@ -370,16 +370,33 @@ public sealed class LogonHistoryViewModel : INotifyPropertyChanged
         => IsAccountVisible(eventRecord) && IsTypeVisible(eventRecord);
 
     private bool IsAccountVisible(LogonEventRecord eventRecord)
-        => AccountFilter switch
+    {
+        var domain = eventRecord.AccountDomain;
+        var account = eventRecord.AccountName;
+        var isMachineAccount = !string.IsNullOrWhiteSpace(account)
+            && account.EndsWith("$", StringComparison.Ordinal);
+        var computerNetBios = LocalComputerNetBiosName(eventRecord.Computer);
+        var isLocalDomain = !string.IsNullOrWhiteSpace(domain)
+            && domain.Equals(computerNetBios, StringComparison.OrdinalIgnoreCase);
+
+        return AccountFilter switch
         {
             LogonAccountFilter.All => true,
-            LogonAccountFilter.Local => !string.IsNullOrWhiteSpace(eventRecord.AccountDomain)
-                && eventRecord.AccountDomain.Equals(eventRecord.Computer, StringComparison.OrdinalIgnoreCase),
-            LogonAccountFilter.Domain => !string.IsNullOrWhiteSpace(eventRecord.AccountDomain)
-                && !eventRecord.AccountDomain.Equals(eventRecord.Computer, StringComparison.OrdinalIgnoreCase)
-                && !SpecialAccountDomains.Contains(eventRecord.AccountDomain),
+            LogonAccountFilter.Local => isLocalDomain && !isMachineAccount,
+            LogonAccountFilter.Domain => !string.IsNullOrWhiteSpace(domain)
+                && !isLocalDomain
+                && !SpecialAccountDomains.Contains(domain)
+                && !isMachineAccount,
             _ => false
         };
+    }
+
+    private static string LocalComputerNetBiosName(string computer)
+    {
+        var dot = computer.IndexOf('.');
+        var firstLabel = dot > 0 ? computer[..dot] : computer;
+        return firstLabel.Length > 15 ? firstLabel[..15] : firstLabel;
+    }
 
     private bool IsTypeVisible(LogonEventRecord eventRecord)
     {
@@ -393,6 +410,7 @@ public sealed class LogonHistoryViewModel : INotifyPropertyChanged
             2 or 7 or 10 or 11 or 12 or 13 => LogonTypeFilter.Interactive,
             3 or 8 or 9 => LogonTypeFilter.Network,
             4 or 5 => LogonTypeFilter.Service,
+            null when eventRecord.EventId is 4647 or 4800 or 4801 => LogonTypeFilter.Interactive,
             _ => LogonTypeFilter.Other
         };
 

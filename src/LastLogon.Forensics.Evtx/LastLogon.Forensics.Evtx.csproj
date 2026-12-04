@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>LastLogon.Forensics.Evtx</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LastLogon.Forensics.Abstractions\LastLogon.Forensics.Abstractions.csproj" />
+  </ItemGroup>
+  <!-- Optional: pass -p:UseEzEvtx=true on Windows/online to enable EricZimmerman/evtx binary MS-EVEN6 parsing -->
+  <PropertyGroup Condition="'$(UseEzEvtx)' == 'true'">
+    <DefineConstants>$(DefineConstants);USE_EZ_EVTX</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseEzEvtx)' == 'true'">
+    <PackageReference Include="evtx" Version="1.5.2" />
+  </ItemGroup>
+</Project>

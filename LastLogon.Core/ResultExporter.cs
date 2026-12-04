@@ -37,8 +37,8 @@ public static class ResultExporter
             var cells = new[]
             {
                 r.Computer, r.Username,
-                r.LastActivity?.ToString("yyyy-MM-dd HH:mm") ?? "",
-                r.DaysAgo?.ToString() ?? "",
+                r.LastActivity?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "",
+                r.DaysAgo?.ToString(CultureInfo.InvariantCulture) ?? "",
                 r.Source?.ToString() ?? "",
                 r.Status.ToString(), r.Message ?? "",
                 Time(r.Login?.LastLogin), LoggedInNow(r.Login), Time(r.Login?.LoggedInSince),

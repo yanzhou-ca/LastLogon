@@ -13,7 +13,7 @@ public static class InputParser
             if (!IsValidComputerName(name))
                 throw new FormatException(
                     $"\"{Shorten(name)}\" is not a valid computer name. Use a short name (PC-0142) or a full name "
-                    + "(pc-0142.corp.local): letters, digits and hyphens only.");
+                    + "(pc-0142.corp.local): letters, digits, hyphens and underscores only.");
             if (seen.Add(name)) list.Add(name);
         }
         return list;
@@ -35,7 +35,7 @@ public static class InputParser
         {
             if (label.Length is 0 or > 63) return false;
             if (!IsAsciiLetterOrDigit(label[0]) || !IsAsciiLetterOrDigit(label[^1])) return false;
-            if (!label.All(c => IsAsciiLetterOrDigit(c) || c == '-')) return false;
+            if (!label.All(c => IsAsciiLetterOrDigit(c) || c is '-' or '_')) return false;
         }
 
         return true;

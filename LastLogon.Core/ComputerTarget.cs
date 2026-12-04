@@ -54,20 +54,40 @@ public static class ComputerTarget
     /// <summary>
     /// The DNS domain used to qualify short computer names.
     /// <para>
-    /// It is resolved once from this computer's own configuration. It can be overridden for a
-    /// different domain, which is what the tests do.
+    /// It is resolved from this computer's own configuration. Empty failures (for example when VPN
+    /// is not connected yet) are not cached permanently so later calls can succeed once the network
+    /// comes up. It can be overridden for a different domain, which is what the tests do.
     /// </para>
     /// </summary>
     public static string DnsDomain
     {
-        get => _dnsDomain ??= ResolveDnsDomain();
+        get
+        {
+            var cached = _dnsDomain;
+            if (!string.IsNullOrEmpty(cached)) return cached;
+
+            var resolved = ResolveDnsDomain();
+            if (!string.IsNullOrEmpty(resolved)) _dnsDomain = resolved;
+            return resolved;
+        }
         internal set => _dnsDomain = string.IsNullOrWhiteSpace(value) ? null : value.Trim().TrimEnd('.');
     }
 
     /// <summary>
+    /// Returns the already-cached DNS domain without blocking the caller (e.g. UI startup).
+    /// </summary>
+    public static string CachedDnsDomain => _dnsDomain ?? string.Empty;
+
+    /// <summary>
+    /// Resolves and caches <see cref="DnsDomain"/> on a background thread so UI startup never blocks.
+    /// </summary>
+    public static Task<string> WarmUpDnsDomainAsync()
+        => Task.Run(() => DnsDomain);
+
+    /// <summary>
     /// Qualifies <paramref name="computer"/> for a connection. A name that already carries a
-    /// domain is used as it is, a short name is completed with the given DNS domain unless the
-    /// short name is asked for.
+    /// domain or is <c>localhost</c> is used as it is; a short name is completed with the given DNS
+    /// domain unless the short name is asked for.
     /// <para>
     /// The addressing mode can be given explicitly. Callers that have to try both forms, such
     /// as the connection test, must not be influenced by the mode the operator selected.
@@ -79,7 +99,7 @@ public static class ComputerTarget
         Addressing? addressing = null)
     {
         var name = (computer ?? "").Trim();
-        if (name.Contains('.')) return name;
+        if (name.Contains('.') || name.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return name;
         if ((addressing ?? _addressing) == Addressing.ShortName) return name;
 
         var domain = dnsDomain ?? DnsDomain;

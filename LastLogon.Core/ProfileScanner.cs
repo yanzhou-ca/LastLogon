@@ -18,6 +18,7 @@ public class ProfileScanner
     private readonly Func<string, ConnectionTestResult>? _connectionProbe;
     private readonly ILoginHistorySource? _loginHistory;
     private readonly Func<string, CancellationToken, Task<string?>>? _resolveUserSid;
+    private readonly Func<string, int, CancellationToken, Task<PortProbeOutcome>>? _portProbe;
     private readonly TimeSpan _loginHistoryTimeout;
 
     /// <param name="loginHistory">
@@ -26,6 +27,7 @@ public class ProfileScanner
     /// </param>
     /// <param name="resolveUserSid">Turns the name typed in By user into the SID of the account, or null when it cannot.</param>
     /// <param name="loginHistoryTimeout">How long the records of one computer may take. Ten seconds, as in Logon history.</param>
+    /// <param name="portProbe">Optional fast async TCP port probe (SMB 445 / RPC 135) to short-circuit offline hosts before blocking calls.</param>
     public ProfileScanner(
         IProfileFileSystem fs,
         int maxParallel = 8,
@@ -33,11 +35,13 @@ public class ProfileScanner
         Func<string, ConnectionTestResult>? connectionProbe = null,
         ILoginHistorySource? loginHistory = null,
         Func<string, CancellationToken, Task<string?>>? resolveUserSid = null,
-        TimeSpan? loginHistoryTimeout = null)
+        TimeSpan? loginHistoryTimeout = null,
+        Func<string, int, CancellationToken, Task<PortProbeOutcome>>? portProbe = null)
     {
         _connectionProbe = connectionProbe;
         _loginHistory = loginHistory;
         _resolveUserSid = resolveUserSid;
+        _portProbe = portProbe;
         _loginHistoryTimeout = loginHistoryTimeout ?? TimeSpan.FromSeconds(10);
         _fs = fs;
         _maxParallel = maxParallel;
@@ -45,11 +49,15 @@ public class ProfileScanner
     }
 
     public async Task<IReadOnlyList<ProfileResult>> ScanComputerAsync(string computer, CancellationToken ct)
-        => (await ScanComputerWithOutcomeAsync(computer, ct)).Results;
+        => (await ScanComputerWithOutcomeAsync(computer, probeAccessDenied: true, ct)).Results;
 
     public IAsyncEnumerable<ProfileResult> ScanComputersAsync(
         IEnumerable<string> computers, CancellationToken ct)
-        => ScanOnComputersAsync<ProfileResult>(computers, ScanComputerWithOutcomeAsync, ct);
+    {
+        var list = computers as IReadOnlyCollection<string> ?? computers.ToList();
+        var probeAccessDenied = list.Count == 1;
+        return ScanOnComputersAsync<ProfileResult>(list, (pc, token) => ScanComputerWithOutcomeAsync(pc, probeAccessDenied, token), ct);
+    }
 
     /// <summary>
     /// The computers from the list, each with its row for the user: the profile that was found, none, or why the computer
@@ -73,8 +81,10 @@ public class ProfileScanner
 
         if (ct.IsCancellationRequested) yield break;
 
+        var list = computers as IReadOnlyCollection<string> ?? computers.ToList();
+        var probeAccessDenied = list.Count == 1;
         await foreach (var result in ScanOnComputersAsync<ProfileResult>(
-                           computers, (computer, token) => CheckUserAsync(computer, username, sid, token), ct))
+                           list, (computer, token) => CheckUserAsync(computer, username, sid, probeAccessDenied, token), ct))
         {
             yield return result;
         }
@@ -109,11 +119,18 @@ public class ProfileScanner
     /// </summary>
     private sealed record ScanOutcome<T>(IReadOnlyList<T> Results, Task? PendingWork);
 
-    private async Task<ScanOutcome<ProfileResult>> ScanComputerWithOutcomeAsync(string computer, CancellationToken ct)
+    private async Task<ScanOutcome<ProfileResult>> ScanComputerWithOutcomeAsync(string computer, bool probeAccessDenied, CancellationToken ct)
     {
         Task? pending = null;
         try
         {
+            if (_portProbe is not null && await _portProbe(computer, TcpPortProbe.SmbPort, ct) != PortProbeOutcome.Open)
+            {
+                return new ScanOutcome<ProfileResult>(
+                    new[] { new ProfileResult(computer, "", null, null, ScanStatus.Offline, "Offline or SMB (port 445) unreachable") },
+                    null);
+            }
+
             var results = await RunWithTimeout(() =>
             {
                 var list = new List<ProfileResult>();
@@ -168,7 +185,7 @@ public class ProfileScanner
         }
         catch (Exception ex)
         {
-            var tried = await TryTheNamesAsync(ex, computer, ct);
+            var tried = probeAccessDenied ? await TryTheNamesAsync(ex, computer, ct) : null;
             return new ScanOutcome<ProfileResult>(new[] { Failure(computer, "", ex, tried) }, pending);
         }
     }
@@ -245,11 +262,18 @@ public class ProfileScanner
     }
 
     private async Task<ScanOutcome<ProfileResult>> CheckUserAsync(
-        string computer, string username, string? sid, CancellationToken ct)
+        string computer, string username, string? sid, bool probeAccessDenied, CancellationToken ct)
     {
         Task? pending = null;
         try
         {
+            if (_portProbe is not null && await _portProbe(computer, TcpPortProbe.SmbPort, ct) != PortProbeOutcome.Open)
+            {
+                return new ScanOutcome<ProfileResult>(
+                    new[] { new ProfileResult(computer, username, null, null, ScanStatus.Offline, "Offline or SMB (port 445) unreachable") },
+                    null);
+            }
+
             var result = await RunWithTimeout(() =>
             {
                 // A known profile folder can be read without listing C:\Users. Some estates
@@ -297,7 +321,7 @@ public class ProfileScanner
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
-            var tried = await TryTheNamesAsync(ex, computer, ct);
+            var tried = probeAccessDenied ? await TryTheNamesAsync(ex, computer, ct) : null;
             return new ScanOutcome<ProfileResult>(new[] { Failure(computer, username, ex, tried) }, pending);
         }
     }
@@ -567,11 +591,19 @@ public class ProfileScanner
         var abandoned = new List<Task>();
         try
         {
-            var lists = await ReadAccessListsAsync(computer, readable.Select(row => row.Username).ToList(), ct, abandoned);
+            var aclAbandoned = new List<Task>();
+            var historyAbandoned = new List<Task>();
+            var listsTask = ReadAccessListsAsync(computer, readable.Select(row => row.Username).ToList(), ct, aclAbandoned);
+            var historyTask = ReadHistoryAsync(computer, null, ct, historyAbandoned);
+            await Task.WhenAll(listsTask, historyTask);
+            abandoned.AddRange(aclAbandoned);
+            abandoned.AddRange(historyAbandoned);
+
+            var lists = await listsTask;
+            var history = await historyTask;
             var folders = readable
                 .Select(row => new ProfileFolder(row.Username, row.LastActivity, row.Source ?? ActivitySource.Folder, lists[row.Username]))
                 .ToList();
-            var history = await ReadHistoryAsync(computer, null, ct, abandoned);
             var infos = await AssessAsync(computer, folders, history, ct, abandoned);
 
             var result = rows
@@ -632,6 +664,13 @@ public class ProfileScanner
     /// </summary>
     private async Task<LoginHistory> ReadHistoryAsync(string computer, string? sid, CancellationToken ct, List<Task> abandoned)
     {
+        if (_portProbe is not null && await _portProbe(computer, TcpPortProbe.RpcPort, ct) != PortProbeOutcome.Open)
+        {
+            return LoginHistory.Unavailable(
+                "The event log of the computer could not be reached (RPC port 135 unreachable). "
+                + "Check that it is on and that the Remote Event Log Management firewall rules are enabled on it.");
+        }
+
         var grace = _loginHistoryTimeout < TimeSpan.FromSeconds(5) ? _loginHistoryTimeout : TimeSpan.FromSeconds(5);
         try
         {
