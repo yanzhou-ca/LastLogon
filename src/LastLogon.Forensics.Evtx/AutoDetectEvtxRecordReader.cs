@@ -109,12 +109,14 @@ public sealed class AutoDetectEvtxRecordReader : IEvtxRecordReader
             foreach (var problem in EvtxFileChecks.Problems(binaryEvtxStream, log.Crc, log.CalculatedCrc, log.ChunkCount))
                 onParseError?.Invoke(problem);
 
+            var read = 0L;
             foreach (var record in log.GetEventRecords())
             {
+                read++;
                 string xml;
                 try
                 {
-                    xml = record.ConvertPayloadToXml();
+                    xml = EvtxLibraryXml.ToEventXml(record.ConvertPayloadToXml());
                 }
                 catch (Exception ex)
                 {
@@ -126,6 +128,14 @@ public sealed class AutoDetectEvtxRecordReader : IEvtxRecordReader
 
             if (EvtxFileChecks.SkippedRecords(log.ErrorRecords) is { } skipped)
                 onParseError?.Invoke(skipped);
+
+            // The library reads what it can and says nothing of the rest, so what it read is held against what the
+            // chunks of the file hold.
+            if (EvtxFileChecks.CountRecords(binaryEvtxStream) is { } inChunks
+                && EvtxFileChecks.RecordCountProblem(read, inChunks) is { } mismatch)
+            {
+                onParseError?.Invoke(mismatch);
+            }
         }
     }
 #endif

@@ -70,13 +70,30 @@ public sealed record EvidenceArtifact(
     DateTimeOffset AcquiredUtc,
     string? OriginalSourcePath = null);
 
-/// <summary>Manifest stored at the root of an evidence bundle (manifest.json) for chain-of-custody verification.</summary>
+/// <summary>
+/// An artifact that was asked for and could not be acquired: the Security log that was locked, a computer that was
+/// offline. The bundle holds only what was acquired, so what is missing is recorded in the manifest, where whoever
+/// reads the bundle again can see it.
+/// </summary>
+public sealed record NotAcquiredArtifact(
+    string Host,
+    EvidenceArtifactKind Kind,
+    string FileName,
+    string Status,
+    string? Message);
+
+/// <summary>
+/// Manifest stored at the root of an evidence bundle (manifest.json) for chain-of-custody verification.
+/// <see cref="NotAcquired"/> is empty when everything that was asked for was acquired, and null in a manifest that was
+/// written before the list existed, which says nothing either way.
+/// </summary>
 public sealed record EvidenceManifest(
     string SchemaVersion,
     string CaseId,
     DateTimeOffset CreatedUtc,
     string AcquiredBy,
-    IReadOnlyList<EvidenceArtifact> Artifacts);
+    IReadOnlyList<EvidenceArtifact> Artifacts,
+    IReadOnlyList<NotAcquiredArtifact>? NotAcquired = null);
 
 /// <summary>Normalized timeline entry produced from any supported forensic event log source.</summary>
 public sealed record ForensicTimelineEntry(
@@ -178,6 +195,9 @@ public interface IEvidenceBundleReader
     Stream OpenRead(EvidenceArtifact artifact);
 
     IReadOnlyList<IntegrityFinding> VerifyHashes();
+
+    /// <summary>A finding for every computer from which something that was asked for could not be acquired.</summary>
+    IReadOnlyList<IntegrityFinding> AcquisitionGaps();
 }
 
 /// <summary>Write-once builder for creating a hashed, chain-of-custody evidence bundle.</summary>
@@ -189,6 +209,9 @@ public interface IEvidenceBundleWriter : IDisposable
         string fileName,
         Stream content,
         string? originalSourcePath = null);
+
+    /// <summary>Records in the manifest an artifact that was asked for and could not be acquired.</summary>
+    void RecordNotAcquired(NotAcquiredArtifact artifact);
 
     EvidenceManifest FinalizeManifest();
 }

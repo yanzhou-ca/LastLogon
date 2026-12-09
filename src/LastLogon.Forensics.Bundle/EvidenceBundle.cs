@@ -23,6 +23,7 @@ public sealed class EvidenceBundleWriter : IEvidenceBundleWriter
     private readonly string _acquiredBy;
     private readonly DateTimeOffset _createdUtc;
     private readonly List<EvidenceArtifact> _artifacts = new();
+    private readonly List<NotAcquiredArtifact> _notAcquired = new();
     private bool _finalized;
 
     public EvidenceBundleWriter(string rootDirectory, string caseId, string? acquiredBy = null)
@@ -86,17 +87,28 @@ public sealed class EvidenceBundleWriter : IEvidenceBundleWriter
         return artifact;
     }
 
+    public void RecordNotAcquired(NotAcquiredArtifact artifact)
+    {
+        ObjectDisposedException.ThrowIf(_finalized, this);
+        ArgumentNullException.ThrowIfNull(artifact);
+
+        _notAcquired.Add(artifact);
+    }
+
     public EvidenceManifest FinalizeManifest()
     {
         if (_finalized)
             throw new InvalidOperationException("Manifest has already been finalized.");
 
+        // The list of what was not acquired is written even when it is empty: an empty list says that everything
+        // that was asked for is in the bundle, and a manifest without the list says nothing.
         var manifest = new EvidenceManifest(
             CurrentSchemaVersion,
             _caseId,
             _createdUtc,
             _acquiredBy,
-            _artifacts.ToList());
+            _artifacts.ToList(),
+            _notAcquired.ToList());
 
         var manifestPath = Path.Combine(_rootDirectory, ManifestFileName);
         var tempPath = manifestPath + ".tmp";
@@ -110,7 +122,7 @@ public sealed class EvidenceBundleWriter : IEvidenceBundleWriter
 
     public void Dispose()
     {
-        if (!_finalized && _artifacts.Count > 0)
+        if (!_finalized && (_artifacts.Count > 0 || _notAcquired.Count > 0))
         {
             FinalizeManifest();
         }
@@ -164,15 +176,30 @@ public sealed class EvidenceBundleReader : IEvidenceBundleReader
         CaseId = Show(manifest.CaseId),
         AcquiredBy = Show(manifest.AcquiredBy),
         Artifacts = (manifest.Artifacts ?? Array.Empty<EvidenceArtifact>())
-            .Select(artifact => artifact with
-            {
-                Host = Show(artifact.Host),
-                RelativePath = Show(artifact.RelativePath),
-                Sha256 = Show(artifact.Sha256),
-                OriginalSourcePath = artifact.OriginalSourcePath is null ? null : Show(artifact.OriginalSourcePath),
-            })
+            .Select(artifact => artifact is null
+                ? throw EmptyEntry("artifacts")
+                : artifact with
+                {
+                    Host = Show(artifact.Host),
+                    RelativePath = Show(artifact.RelativePath),
+                    Sha256 = Show(artifact.Sha256),
+                    OriginalSourcePath = artifact.OriginalSourcePath is null ? null : Show(artifact.OriginalSourcePath),
+                })
+            .ToList(),
+        NotAcquired = manifest.NotAcquired?
+            .Select(gap => gap is null
+                ? throw EmptyEntry("notAcquired")
+                : gap with
+                {
+                    Host = Show(gap.Host),
+                    FileName = Show(gap.FileName),
+                    Status = Show(gap.Status),
+                    Message = gap.Message is null ? null : Show(gap.Message),
+                })
             .ToList(),
     };
+
+    private static FormatException EmptyEntry(string list) => new($"Evidence bundle manifest.json has an empty entry in '{list}'.");
 
     private static string Show(string? text) => SafeText.Printable(text, keepLineBreaks: false);
 
@@ -181,6 +208,35 @@ public sealed class EvidenceBundleReader : IEvidenceBundleReader
         ArgumentNullException.ThrowIfNull(artifact);
         var fullPath = ResolveArtifactPath(artifact);
         return new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+    }
+
+    /// <summary>
+    /// A finding for every computer from which something that was asked for could not be acquired. The bundle holds only
+    /// what was acquired, so a computer whose Security log is missing says nothing about itself, and the case must not
+    /// read as complete: it is the manifest that remembers, whenever the bundle is read.
+    /// </summary>
+    public IReadOnlyList<IntegrityFinding> AcquisitionGaps()
+    {
+        return (Manifest.NotAcquired ?? Array.Empty<NotAcquiredArtifact>())
+            .GroupBy(gap => gap.Host, StringComparer.OrdinalIgnoreCase)
+            .Select(host =>
+            {
+                var acquired = Manifest.Artifacts.Count(artifact => string.Equals(artifact.Host, host.Key, StringComparison.OrdinalIgnoreCase));
+                var reasons = host
+                    .GroupBy(gap => (gap.Status, gap.Message))
+                    .Select(group => $"{string.Join(", ", group.Select(gap => gap.FileName))}: {group.Key.Status}"
+                                     + (string.IsNullOrEmpty(group.Key.Message) ? string.Empty : $" ({group.Key.Message})"));
+
+                return new IntegrityFinding(
+                    IntegritySeverity.Warning,
+                    IntegrityFindingKind.AcquisitionIncomplete,
+                    host.Key,
+                    "Acquisition",
+                    null,
+                    $"{host.Count()} of {acquired + host.Count()} artifact(s) of {host.Key} were not acquired. {string.Join("; ", reasons)}",
+                    Array.Empty<long>());
+            })
+            .ToList();
     }
 
     public IReadOnlyList<IntegrityFinding> VerifyHashes()

@@ -108,6 +108,34 @@ internal static class AcquisitionModuleTests
             }
         });
 
+        // The report of the acquisition is made once, but the bundle is analyzed again later, by someone who never saw it.
+        runner.Test("Acquisition: a bundle that is analyzed again still says what was not acquired", () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "ll-acq-again-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                ForensicCaseEngine
+                    .AcquireAndAnalyzeAsync(
+                        new[] { "OFFLINE-PC", "ONLINE-PC" }, dir, "ACQ-AGAIN", CancellationToken.None, new FakeRemoteSource())
+                    .GetAwaiter().GetResult();
+
+                var report = ForensicCaseEngine.Analyze(dir);
+
+                var offline = report.IntegrityFindings.Single(
+                    f => f.Kind == IntegrityFindingKind.AcquisitionIncomplete && f.Host == "OFFLINE-PC");
+                TestAssert.True(offline.Details.Contains("HostOffline"), offline.Details);
+
+                var locked = report.IntegrityFindings.Single(
+                    f => f.Kind == IntegrityFindingKind.AcquisitionIncomplete && f.Host == "ONLINE-PC");
+                TestAssert.True(locked.Details.Contains("Security.evtx") && locked.Details.Contains("LockedOrInUse"), locked.Details);
+                TestAssert.True(!report.IsIntegrityVerified, "a case with a host that was not acquired is not verified, whenever it is read");
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        });
+
         runner.Test("Acquisition: the origin of an artifact is the path its source reports", () =>
         {
             var dir = Path.Combine(Path.GetTempPath(), "ll-acq-src-" + Guid.NewGuid().ToString("N"));

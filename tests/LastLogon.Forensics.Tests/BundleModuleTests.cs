@@ -124,6 +124,145 @@ internal static class BundleModuleTests
             }
         });
 
+        // The bundle holds only what was acquired. What could not be acquired has to be in the manifest too: the bundle is
+        // analyzed again later, by a person or a script that never saw the acquisition, and a case in which the Security log
+        // of a computer is missing must not read as complete there.
+        runner.Test("Bundle: what could not be acquired is recorded in the manifest and reported when the bundle is read again", () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "ll-bundle-gap-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (var writer = new EvidenceBundleWriter(dir, "CASE-GAP", "analyst"))
+                {
+                    using var ms = new MemoryStream(Encoding.UTF8.GetBytes("<Event />"));
+                    writer.AddArtifact("PC-GAP", EvidenceArtifactKind.EvtxSystem, "System.evtx", ms);
+                    writer.RecordNotAcquired(new NotAcquiredArtifact(
+                        "PC-GAP", EvidenceArtifactKind.EvtxSecurity, "Security.evtx", "AccessDenied", "Access to the path is denied."));
+                    writer.FinalizeManifest();
+                }
+
+                var reader = new EvidenceBundleReader(dir);
+                var findings = reader.AcquisitionGaps();
+
+                // What is in the bundle is unchanged: the hashes are fine, and the gap is a finding of its own.
+                TestAssert.Equal(0, reader.VerifyHashes().Count);
+                TestAssert.Equal(1, findings.Count);
+                TestAssert.Equal(IntegrityFindingKind.AcquisitionIncomplete, findings[0].Kind);
+                TestAssert.Equal(IntegritySeverity.Warning, findings[0].Severity);
+                TestAssert.Equal("PC-GAP", findings[0].Host);
+                TestAssert.True(
+                    findings[0].Details.Contains("1 of 2 artifact(s) of PC-GAP") && findings[0].Details.Contains("Security.evtx") && findings[0].Details.Contains("AccessDenied"),
+                    findings[0].Details);
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        });
+
+        runner.Test("Bundle: a manifest that was written after the gaps were recorded says that nothing is missing", () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "ll-bundle-nogap-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (var writer = new EvidenceBundleWriter(dir, "CASE-FULL", "analyst"))
+                {
+                    using var ms = new MemoryStream(Encoding.UTF8.GetBytes("<Event />"));
+                    writer.AddArtifact("PC-FULL", EvidenceArtifactKind.EvtxSecurity, "Security.evtx", ms);
+                    writer.FinalizeManifest();
+                }
+
+                var reader = new EvidenceBundleReader(dir);
+
+                // An empty list is a statement. A manifest from before the list existed has none, and says nothing.
+                TestAssert.True(reader.Manifest.NotAcquired is { Count: 0 }, "the list is written even when nothing is missing");
+                TestAssert.Equal(0, reader.AcquisitionGaps().Count);
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        });
+
+        runner.Test("Bundle: a manifest from before the gaps were recorded still reads, and says nothing about them", () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "ll-bundle-legacy-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "manifest.json"), """
+                    {
+                      "schemaVersion": "1.0",
+                      "caseId": "C-OLD",
+                      "createdUtc": "2026-11-15T00:00:00+00:00",
+                      "acquiredBy": "analyst",
+                      "artifacts": []
+                    }
+                    """);
+
+                var reader = new EvidenceBundleReader(dir);
+
+                TestAssert.True(reader.Manifest.NotAcquired is null, "an older manifest has no list");
+                TestAssert.Equal(0, reader.AcquisitionGaps().Count);
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        });
+
+        runner.Test("Bundle: the text of a gap in a manifest is made printable when it is read", () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "ll-bundle-gap-hostile-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "manifest.json"), """
+                    {
+                      "schemaVersion": "1.0",
+                      "caseId": "C-GAPS",
+                      "createdUtc": "2026-11-15T00:00:00+00:00",
+                      "acquiredBy": "analyst",
+                      "artifacts": [],
+                      "notAcquired": [
+                        { "host": "PC\u202E01", "kind": "EvtxSecurity", "fileName": "Sec\u001b[2Kurity.evtx", "status": "AccessDenied", "message": "no\u202Eaccess" }
+                      ]
+                    }
+                    """);
+
+                var finding = new EvidenceBundleReader(dir).AcquisitionGaps().Single();
+
+                TestAssert.Equal("PC\uFFFD01", finding.Host);
+                TestAssert.True(finding.Details.Contains("Sec\u241B[2Kurity.evtx") && finding.Details.Contains("no\uFFFDaccess"), finding.Details);
+                TestAssert.True(!finding.Details.Contains('\u001b') && !finding.Details.Contains('\u202E'), "a character that must not be shown was shown");
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        });
+
+        runner.Test("Bundle: a manifest with an empty entry where an artifact should be is malformed, and says so", () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "ll-bundle-null-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                foreach (var list in new[] { "\"artifacts\": [null]", "\"artifacts\": [], \"notAcquired\": [null]" })
+                {
+                    File.WriteAllText(Path.Combine(dir, "manifest.json"),
+                        "{ \"schemaVersion\": \"1.0\", \"caseId\": \"C-NULL\", \"createdUtc\": \"2026-11-15T00:00:00+00:00\", \"acquiredBy\": \"analyst\", " + list + " }");
+
+                    // An error that says what is wrong with the file, and not a crash of the program that reads it.
+                    TestAssert.Throws<FormatException>(() => new EvidenceBundleReader(dir));
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        });
+
         runner.Test("Exporter: uses InvariantCulture and neutralizes CSV formula injection", () =>
         {
             var prev = CultureInfo.CurrentCulture;

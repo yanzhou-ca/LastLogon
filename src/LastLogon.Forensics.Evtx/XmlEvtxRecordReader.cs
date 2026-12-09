@@ -51,11 +51,15 @@ public sealed class XmlEvtxRecordReader : IEvtxRecordReader
         using var text = new PrintableTextReader(
             new StreamReader(source, DetectEncoding(source, onParseError), detectEncodingFromByteOrderMarks: true, leaveOpen: true));
         using var reader = CreateReader(text, settings, onParseError);
-        if (reader is null || !TryReadNext(reader, onParseError))
-            yield break;
+        if (reader is null) yield break;
+
+        var sawElement = false;
+        if (TryReadNext(reader, onParseError) == ReadResult.Failed) yield break;
 
         while (!reader.EOF)
         {
+            if (reader.NodeType == XmlNodeType.Element) sawElement = true;
+
             if (reader.NodeType == XmlNodeType.Element
                 && string.Equals(reader.LocalName, "Event", StringComparison.Ordinal))
             {
@@ -82,8 +86,9 @@ public sealed class XmlEvtxRecordReader : IEvtxRecordReader
                     // surrogate on its own, which a character reference can name. That event is lost, with
                     // a warning, and the events after it are still read.
                     onParseError?.Invoke($"Skipped an <Event> whose text cannot be read: {ex.Message}");
-                    if (!TryReadNext(reader, onParseError))
-                        yield break;
+                    var afterSkipped = TryReadNext(reader, onParseError);
+                    if (afterSkipped == ReadResult.Failed) yield break;
+                    if (afterSkipped == ReadResult.End) break;
                     continue;
                 }
 
@@ -91,8 +96,18 @@ public sealed class XmlEvtxRecordReader : IEvtxRecordReader
                 continue;
             }
 
-            if (!TryReadNext(reader, onParseError))
-                yield break;
+            var next = TryReadNext(reader, onParseError);
+            if (next == ReadResult.Failed) yield break;
+            if (next == ReadResult.End) break;
+        }
+
+        // A fragment may be text, so an export that is not in the encoding that it declares can turn into other text and
+        // read as an export of no events. Whatever is in an export of events, there is an element in it.
+        if (!sawElement && source.Length > 0)
+        {
+            onParseError?.Invoke(
+                $"No XML element was found in the {source.Length} bytes of the export, so no event was read. "
+                + "It may be in another encoding than the one that it declares.");
         }
     }
 
@@ -116,6 +131,11 @@ public sealed class XmlEvtxRecordReader : IEvtxRecordReader
         var read = stream.Read(head, 0, head.Length);
         stream.Position = start;
 
+        // A byte order mark says what the bytes after it are, whatever the declaration says, and it is the encoding that
+        // is given to the reader with the mark that goes with it. Without it the reader would swap in a default of its
+        // own, which replaces the bytes that it cannot read, as soon as it saw the mark.
+        if (ByteOrderMark(head.AsSpan(0, read)) is { } marked) return marked;
+
         using var probe = new XmlTextReader(new MemoryStream(head, 0, read, writable: false))
         {
             DtdProcessing = DtdProcessing.Prohibit,
@@ -135,6 +155,18 @@ public sealed class XmlEvtxRecordReader : IEvtxRecordReader
         }
 
         return Refusing(probe.Encoding) ?? new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    }
+
+    // UTF-8 is strict, like every other encoding with bytes that are not text. UTF-16 and UTF-32 keep what they do with a
+    // surrogate on its own: it is text, and it is shown as a replacement character.
+    private static Encoding? ByteOrderMark(ReadOnlySpan<byte> head)
+    {
+        if (head.StartsWith(new byte[] { 0xFF, 0xFE, 0x00, 0x00 })) return new UTF32Encoding(bigEndian: false, byteOrderMark: true);
+        if (head.StartsWith(new byte[] { 0x00, 0x00, 0xFE, 0xFF })) return new UTF32Encoding(bigEndian: true, byteOrderMark: true);
+        if (head.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF })) return new UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
+        if (head.StartsWith(new byte[] { 0xFF, 0xFE })) return new UnicodeEncoding(bigEndian: false, byteOrderMark: true);
+        if (head.StartsWith(new byte[] { 0xFE, 0xFF })) return new UnicodeEncoding(bigEndian: true, byteOrderMark: true);
+        return null;
     }
 
     /// <summary>
@@ -177,21 +209,33 @@ public sealed class XmlEvtxRecordReader : IEvtxRecordReader
         }
     }
 
-    private static bool TryReadNext(XmlReader reader, Action<string>? onParseError)
+    private enum ReadResult
+    {
+        /// <summary>The reader is on the next node.</summary>
+        Node,
+
+        /// <summary>The input has no more nodes. That is how an export ends, and it says nothing is wrong.</summary>
+        End,
+
+        /// <summary>The input cannot be read any further, and the reason was reported.</summary>
+        Failed,
+    }
+
+    private static ReadResult TryReadNext(XmlReader reader, Action<string>? onParseError)
     {
         try
         {
-            return reader.Read();
+            return reader.Read() ? ReadResult.Node : ReadResult.End;
         }
         catch (XmlException ex)
         {
             onParseError?.Invoke($"XML stream error: {ex.Message}");
-            return false;
+            return ReadResult.Failed;
         }
         catch (DecoderFallbackException ex)
         {
             onParseError?.Invoke(NotValidInItsEncoding(ex));
-            return false;
+            return ReadResult.Failed;
         }
     }
 }

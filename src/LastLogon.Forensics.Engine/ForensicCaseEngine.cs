@@ -111,53 +111,20 @@ public static class ForensicCaseEngine
         using (var writer = new EvidenceBundleWriter(bundleDirectory, caseId))
         {
             results = await acquirer.AcquireAsync(hosts, writer, cancellationToken).ConfigureAwait(false);
+
+            // The bundle holds only what was acquired. What was asked for and not acquired goes into the manifest,
+            // so that it is known whenever the bundle is read, and not only by whoever ran the acquisition.
+            foreach (var result in results.Where(result => result.Status != ArtifactAcquireStatus.Acquired))
+            {
+                writer.RecordNotAcquired(new NotAcquiredArtifact(
+                    result.Host, result.Kind, result.OutputFileName, result.Status.ToString(), result.Message));
+            }
+
             writer.FinalizeManifest();
         }
 
         var report = Analyze(bundleDirectory, evtxReader, registryReader);
-        return (results, WithAcquisitionFindings(report, results));
-    }
-
-    /// <summary>
-    /// The report with a finding for every host that could not be acquired completely. The bundle holds
-    /// only what was acquired, so a host that is missing from it says nothing about itself, and a case
-    /// must not read as complete when a host that it was asked to cover is not in it.
-    /// </summary>
-    private static ForensicCaseReport WithAcquisitionFindings(
-        ForensicCaseReport report,
-        IReadOnlyList<ArtifactAcquireResult> results)
-    {
-        var findings = results
-            .GroupBy(result => result.Host, StringComparer.OrdinalIgnoreCase)
-            .Where(host => host.Any(result => result.Status != ArtifactAcquireStatus.Acquired))
-            .Select(host =>
-            {
-                var failed = host.Where(result => result.Status != ArtifactAcquireStatus.Acquired).ToList();
-                var reasons = failed
-                    .GroupBy(result => (result.Status, result.Message))
-                    .Select(group => $"{string.Join(", ", group.Select(result => result.OutputFileName))}: {group.Key.Status}"
-                                     + (string.IsNullOrEmpty(group.Key.Message) ? string.Empty : $" ({group.Key.Message})"));
-                return new IntegrityFinding(
-                    IntegritySeverity.Warning,
-                    IntegrityFindingKind.AcquisitionIncomplete,
-                    host.Key,
-                    "Acquisition",
-                    null,
-                    $"{failed.Count} of {host.Count()} artifact(s) of {host.Key} were not acquired. {string.Join("; ", reasons)}",
-                    Array.Empty<long>());
-            })
-            .ToList();
-
-        if (findings.Count == 0) return report;
-
-        return report with
-        {
-            IntegrityFindings = report.IntegrityFindings
-                .Concat(findings)
-                .OrderByDescending(finding => finding.Severity)
-                .ThenBy(finding => finding.TimeUtc ?? DateTimeOffset.MinValue)
-                .ToList()
-        };
+        return (results, report);
     }
 
     private static ForensicCaseReport AnalyzeBundle(
@@ -168,6 +135,7 @@ public static class ForensicCaseEngine
     {
         var bundle = new EvidenceBundleReader(bundleDir);
         var hashFindings = bundle.VerifyHashes();
+        var gapFindings = bundle.AcquisitionGaps();
         var entries = new List<ForensicTimelineEntry>();
         var profiles = new List<ProfileRegistryRecord>();
         var warnings = new List<string>();
@@ -185,7 +153,7 @@ public static class ForensicCaseEngine
             bundle.Manifest.Artifacts,
             entries,
             profiles,
-            hashFindings.Concat(readFindings).ToList(),
+            hashFindings.Concat(readFindings).Concat(gapFindings).ToList(),
             warnings,
             integrityOptions);
     }

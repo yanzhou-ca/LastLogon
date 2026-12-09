@@ -165,6 +165,24 @@ internal static class CliModuleTests
             }
         });
 
+        // verify answers whether a bundle can be trusted, and a bundle that lacks what was asked for cannot be, however
+        // well the hashes of the rest match.
+        runner.Test("CLI: verify says what was not acquired and does not call the bundle verified", () =>
+            EngineModuleTests.WithBundle(
+                writer =>
+                {
+                    writer.AddArtifact("PC-GAP", EvidenceArtifactKind.EvtxSystem, "System.xml", EngineModuleTests.Utf8("<Event />"));
+                    writer.RecordNotAcquired(new NotAcquiredArtifact(
+                        "PC-GAP", EvidenceArtifactKind.EvtxSecurity, "Security.evtx", "AccessDenied", "Access to the path is denied."));
+                },
+                dir =>
+                {
+                    var verify = Execute("verify", dir);
+
+                    TestAssert.Equal(4, verify.ExitCode);
+                    TestAssert.True(verify.Output.Contains("AcquisitionIncomplete") && verify.Output.Contains("Security.evtx"), verify.Output);
+                }));
+
         runner.Test("CLI: verify does not call a bundle that lists no artifacts verified", () =>
             EngineModuleTests.WithBundle(
                 writer => { },

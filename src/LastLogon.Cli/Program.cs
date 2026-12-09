@@ -1,4 +1,5 @@
 using LastLogon.Core;
+using LastLogon.Forensics.Abstractions;
 using LastLogon.Forensics.Acquisition;
 using LastLogon.Forensics.Bundle;
 using LastLogon.Forensics.Correlation;
@@ -104,14 +105,17 @@ public static class Program
         }
 
         var reader = new EvidenceBundleReader(args[0]);
-        var findings = reader.VerifyHashes();
+        var findings = reader.VerifyHashes().Concat(reader.AcquisitionGaps()).ToList();
         Console.WriteLine($"Case: {reader.Manifest.CaseId} | Artifacts: {reader.Manifest.Artifacts.Count} | Integrity issues: {findings.Count}");
         foreach (var f in findings)
         {
             Console.WriteLine($"[{f.Severity}] {f.Kind} ({f.Host}/{f.Channel}): {f.Details}");
         }
 
-        if (findings.Count > 0) return IntegrityAlertExitCode;
+        // A hash that does not match is critical. What was not acquired is not a change to what is there, but it leaves the
+        // case incomplete, so it is not a bundle that verified either.
+        if (findings.Any(f => f.Severity == IntegritySeverity.Critical)) return IntegrityAlertExitCode;
+        if (findings.Count > 0) return IntegrityNotEstablishedExitCode;
 
         // Nothing to verify is not a bundle that verified.
         if (reader.Manifest.Artifacts.Count > 0) return 0;
