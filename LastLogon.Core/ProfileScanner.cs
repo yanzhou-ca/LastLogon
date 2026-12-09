@@ -859,12 +859,11 @@ public class ProfileScanner
         if (addressing == ComputerTarget.Addressing.ShortName)
             return $"The computer was addressed by its short name ({computer}).";
 
-        var qualified = ComputerTarget.Qualify(
-            computer, dnsDomain, ComputerTarget.Addressing.DomainQualified);
-        if (qualified.Equals(computer, StringComparison.OrdinalIgnoreCase))
+        if (!ComputerTarget.TryQualify(
+                computer, dnsDomain, ComputerTarget.Addressing.DomainQualified, out var qualified))
         {
-            return $"The computer was addressed by its short name ({computer}) because no DNS "
-                   + "domain could be determined.";
+            return $"The computer ({computer}) could not be addressed because no DNS domain could "
+                   + "be determined. Enter the fully qualified name, or choose Short name.";
         }
 
         return $"The computer was addressed as {qualified} (domain-qualified). If the short "

@@ -30,6 +30,11 @@ public static class TcpPortProbe
     public static Task<PortProbeOutcome> ProbeAsync(string computer, int port, CancellationToken cancellationToken)
         => ProbeAsync(computer, port, DefaultTimeout, cancellationToken);
 
+    /// <summary>
+    /// Connects to <paramref name="port"/> of the computer under the name <see cref="ComputerTarget.Qualify"/>
+    /// gives it. A name that cannot be connected to is refused with the exception of that method, before
+    /// anything goes out on the network.
+    /// </summary>
     public static async Task<PortProbeOutcome> ProbeAsync(
         string computer,
         int port,

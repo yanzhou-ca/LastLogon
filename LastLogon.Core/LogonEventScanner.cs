@@ -140,14 +140,30 @@ public sealed class LogonEventScanner : ILogonEventScanner
 
         try
         {
-            if (_portProbe is not null && await _portProbe(computer, TcpPortProbe.RpcPort, scanCancellationToken) != PortProbeOutcome.Open)
+            if (_portProbe is not null)
             {
-                writer.TryWrite(new LogonComputerCompleted(
-                    computer,
-                    LogonQueryStatus.Offline,
-                    "The computer is unreachable (RPC port 135 unreachable). Check that it is on and that the Remote Event Log Management firewall rules are enabled on it.",
-                    0));
-                return;
+                PortProbeOutcome reachable;
+                try
+                {
+                    reachable = await _portProbe(computer, TcpPortProbe.RpcPort, scanCancellationToken);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+                {
+                    // The name cannot be addressed, for example because no DNS domain is known.
+                    // Nothing was connected to, and the reason is what this computer shows.
+                    writer.TryWrite(new LogonComputerCompleted(computer, LogonQueryStatus.Error, ex.Message, 0));
+                    return;
+                }
+
+                if (reachable != PortProbeOutcome.Open)
+                {
+                    writer.TryWrite(new LogonComputerCompleted(
+                        computer,
+                        LogonQueryStatus.Offline,
+                        "The computer is unreachable (RPC port 135 unreachable). Check that it is on and that the Remote Event Log Management firewall rules are enabled on it.",
+                        0));
+                    return;
+                }
             }
 
             // A separate source for the timeout keeps "the query ran out of time" apart from

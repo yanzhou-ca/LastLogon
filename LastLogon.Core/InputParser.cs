@@ -13,7 +13,7 @@ public static class InputParser
             if (!IsValidComputerName(name))
                 throw new FormatException(
                     $"\"{Shorten(name)}\" is not a valid computer name. Use a short name (PC-0142) or a full name "
-                    + "(pc-0142.corp.local): letters, digits, hyphens and underscores only.");
+                    + "(pc-0142.corp.local): letters, digits, hyphens and underscores only. An IP address is not accepted.");
             if (seen.Add(name)) list.Add(name);
         }
         return list;
@@ -22,7 +22,11 @@ public static class InputParser
     /// <summary>
     /// True when the name is a plain host name. One label is a short host name, several labels
     /// are a fully qualified name. Separators, ports and wildcards are not allowed, so the name
-    /// can only ever address a host and never a path or a different kind of target.
+    /// can only ever address a host and never a path or a different kind of target. A number is
+    /// not a name either: Windows reads <c>10.1.2.3</c>, <c>2130706433</c> and <c>0x7f000001</c>
+    /// as addresses, and a name under <c>ipv6-literal.net</c> as an IPv6 address. A connection to an
+    /// address cannot use Kerberos, so it would send the operator's credentials as an NTLM exchange
+    /// to whatever answers there.
     /// </summary>
     public static bool IsValidComputerName(string name)
     {
@@ -38,8 +42,17 @@ public static class InputParser
             if (!label.All(c => IsAsciiLetterOrDigit(c) || c is '-' or '_')) return false;
         }
 
-        return true;
+        // Windows turns a name under ipv6-literal.net into the IPv6 address that it spells, without asking
+        // DNS: 2001-db8--66.ipv6-literal.net is 2001:db8::66. That is an address written as a name.
+        if (name.EndsWith(".ipv6-literal.net", StringComparison.OrdinalIgnoreCase)) return false;
+
+        return !IsNumber(labels[^1]);
     }
+
+    /// <summary>A label that is only digits, or <c>0x</c> and hexadecimal digits: how an address ends.</summary>
+    private static bool IsNumber(string label)
+        => label.All(char.IsAsciiDigit)
+           || (label.Length > 2 && label[0] == '0' && (label[1] is 'x' or 'X') && label[2..].All(char.IsAsciiHexDigit));
 
     /// <summary>
     /// True when the name is a single label, that is, a name that still needs the domain.

@@ -455,17 +455,23 @@ public partial class ScanWindow : Window
                 singleMode = "entered as a fully qualified name";
             else if (ComputerTarget.AddressingMode == ComputerTarget.Addressing.ShortName)
                 singleMode = "short name";
-            else if (ComputerTarget.IsValidDnsDomain(domain))
-                singleMode = "domain-qualified name";
             else
-                singleMode = "domain-qualified name, but no DNS domain was found";
+                singleMode = "domain-qualified name";
         }
+
+        // A short name that cannot be completed with a domain is not connected to, so the line says
+        // what to do instead of showing a path that will not be read.
+        var refused = ComputerTarget.AddressingMode == ComputerTarget.Addressing.DomainQualified
+                      && !ComputerTarget.IsValidDnsDomain(domain)
+                      && computers.Any(InputParser.IsShortComputerName);
 
         ComputerTargetLabel.Text = computers.Count switch
         {
+            _ when refused =>
+                "No DNS domain was found, so a short name cannot be completed. Enter the fully qualified name, or choose Short name.",
             1 when knownProfile =>
-                $"Reads {ComputerTarget.UncPath(computers[0], "Users", user, "NTUSER.DAT")} directly, without listing C:\\Users ({singleMode})",
-            1 => $"Reads {ComputerTarget.UncPath(computers[0], "Users")} ({singleMode})",
+                $"Reads {ComputerTarget.UncPathInDomain(computers[0], domain, "Users", user, "NTUSER.DAT")} directly, without listing C:\\Users ({singleMode})",
+            1 => $"Reads {ComputerTarget.UncPathInDomain(computers[0], domain, "Users")} ({singleMode})",
             0 => history || byUser
                 ? "Enter computer names separated by spaces, commas or new lines."
                 : "Enter a computer name, then press Enter or Scan.",
@@ -811,14 +817,22 @@ public partial class ScanWindow : Window
         ForensicSessionsGrid.ItemsSource = report.Sessions;
         ForensicIntegrityGrid.ItemsSource = report.IntegrityFindings;
         IntegrityBannerText.Text = report.IntegrityBannerText;
+        IntegrityBanner.ToolTip = report.ParseWarnings.Count == 0
+            ? null
+            : string.Join(Environment.NewLine, report.ParseWarnings.Take(20))
+              + (report.ParseWarnings.Count > 20
+                  ? Environment.NewLine + $"and {report.ParseWarnings.Count - 20} more."
+                  : string.Empty);
         IntegrityBanner.Visibility = Visibility.Visible;
         if (report.HasCriticalIntegrityAlerts)
         {
             IntegrityBanner.Background = new SolidColorBrush(Color.FromRgb(0xFD, 0xEC, 0xEA));
             IntegrityBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(0xD9, 0x30, 0x25));
         }
-        else if (report.HasAnyIntegrityAlerts)
+        else if (!report.IsIntegrityVerified)
         {
+            // Findings of a lower severity, or nothing that proves the artifacts unchanged: green is
+            // only for a case that was verified and read completely.
             IntegrityBanner.Background = new SolidColorBrush(Color.FromRgb(0xFE, 0xF7, 0xE0));
             IntegrityBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(0xF9, 0xAB, 0x00));
         }
@@ -828,7 +842,8 @@ public partial class ScanWindow : Window
             IntegrityBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x8E, 0x3E));
         }
 
-        StatusLabel.Text = $"Done. Case '{report.CaseId}': {report.Entries.Count} event(s), {report.Sessions.Count} session(s), {report.IntegrityFindings.Count} integrity finding(s).";
+        StatusLabel.Text = $"Done. Case '{report.CaseId}': {report.Entries.Count} event(s), {report.Sessions.Count} session(s), {report.IntegrityFindings.Count} integrity finding(s)"
+            + (report.ParseWarnings.Count > 0 ? $", {Plural.Count(report.ParseWarnings.Count, "parse warning")}." : ".");
         UpdateResultActions();
     }
 

@@ -148,11 +148,33 @@ public sealed class EvidenceBundleReader : IEvidenceBundleReader
             throw new FileNotFoundException("Evidence bundle manifest.json was not found.", manifestPath);
 
         var json = File.ReadAllText(manifestPath);
-        Manifest = JsonSerializer.Deserialize<EvidenceManifest>(json, EvidenceBundleWriter.JsonOptions)
+        var manifest = JsonSerializer.Deserialize<EvidenceManifest>(json, EvidenceBundleWriter.JsonOptions)
             ?? throw new FormatException("Evidence bundle manifest.json is empty or malformed.");
+        Manifest = Printable(manifest);
     }
 
     public EvidenceManifest Manifest { get; }
+
+    // manifest.json comes with the bundle, and a bundle can come from anybody. Its text is put on a screen, as the
+    // host of an event and in the text of a finding, so it is made printable here, once. A path that this changes
+    // names a file that is not there, which is a finding: it never opens a different file.
+    private static EvidenceManifest Printable(EvidenceManifest manifest) => manifest with
+    {
+        SchemaVersion = Show(manifest.SchemaVersion),
+        CaseId = Show(manifest.CaseId),
+        AcquiredBy = Show(manifest.AcquiredBy),
+        Artifacts = (manifest.Artifacts ?? Array.Empty<EvidenceArtifact>())
+            .Select(artifact => artifact with
+            {
+                Host = Show(artifact.Host),
+                RelativePath = Show(artifact.RelativePath),
+                Sha256 = Show(artifact.Sha256),
+                OriginalSourcePath = artifact.OriginalSourcePath is null ? null : Show(artifact.OriginalSourcePath),
+            })
+            .ToList(),
+    };
+
+    private static string Show(string? text) => SafeText.Printable(text, keepLineBreaks: false);
 
     public Stream OpenRead(EvidenceArtifact artifact)
     {

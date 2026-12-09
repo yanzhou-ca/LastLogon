@@ -65,6 +65,7 @@ public static class Program
         CorrelationModuleTests.Run(runner);
         AcquisitionModuleTests.Run(runner);
         EngineModuleTests.Run(runner);
+        CliModuleTests.Run(runner);
 
         // End-to-end CLI smoke test on an isolated temp bundle
         runner.Test("CLI: verify, analyze, and correlate end-to-end on a bundle", () =>
@@ -110,8 +111,10 @@ public static class Program
                 }
 
                 TestAssert.Equal(0, LastLogon.Cli.Program.Main(new[] { "verify", dir }));
-                TestAssert.Equal(0, LastLogon.Cli.Program.Main(new[] { "analyze", dir }));
-                TestAssert.Equal(0, LastLogon.Cli.Program.Main(new[] { "correlate", dir, "--account", "jdoe" }));
+                // The sample bundle contains a cleared Security log, which is a critical finding, and analyze and
+                // correlate exit with 3 for one, the code that verify uses for a bundle that does not verify.
+                TestAssert.Equal(3, LastLogon.Cli.Program.Main(new[] { "analyze", dir }));
+                TestAssert.Equal(3, LastLogon.Cli.Program.Main(new[] { "correlate", dir, "--account", "jdoe" }));
 
                 var reportDir = Path.Combine(dir, "report");
                 TestAssert.True(File.Exists(Path.Combine(reportDir, "timeline.csv")), "timeline.csv missing");

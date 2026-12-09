@@ -73,13 +73,23 @@ public class ConnectionTestTests
     }
 
     [Fact]
-    public void Candidates_TriesTheQualifiedNameFirstByDefault()
+    public void Candidates_TriesOnlyTheQualifiedNameByDefault()
         => Assert.Equal(
-            new[] { "pc01.corp.example", "pc01" },
+            new[] { "pc01.corp.example" },
             ConnectionTest.Candidates(
                 "pc01",
                 ComputerTarget.Addressing.DomainQualified,
                 "corp.example"));
+
+    // Windows resolves a short name with LLMNR and NetBIOS when DNS does not know it, and anyone on the network can
+    // answer those, so the short name is only connected to when the operator chose it.
+    [Fact]
+    public void Candidates_RefusesAShortNameWhenNoDomainIsKnown()
+        => Assert.Throws<InvalidOperationException>(() =>
+            ConnectionTest.Candidates(
+                "pc01",
+                ComputerTarget.Addressing.DomainQualified,
+                "corp/share").ToList());
 
     [Fact]
     public void Candidates_TriesTheShortNameFirstWhenTheOperatorAskedForIt()
@@ -89,6 +99,15 @@ public class ConnectionTestTests
                 "pc01",
                 ComputerTarget.Addressing.ShortName,
                 "corp.example"));
+
+    [Fact]
+    public void Candidates_TriesOnlyTheShortNameWhenItIsAskedForAndNoDomainIsKnown()
+        => Assert.Equal(
+            new[] { "pc01" },
+            ConnectionTest.Candidates(
+                "pc01",
+                ComputerTarget.Addressing.ShortName,
+                "corp/share"));
 
     [Fact]
     public void Candidates_UsesAFullyQualifiedNameAsItIs()

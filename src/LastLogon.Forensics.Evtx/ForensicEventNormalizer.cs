@@ -37,13 +37,22 @@ public static class ForensicEventNormalizer
     {
         ArgumentNullException.ThrowIfNull(raw);
 
-        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit };
+        // A character reference to a character that XML does not allow is read as the character, and
+        // the characters that are written out are replaced before the text is read at all. What is
+        // left in the tree is replaced after it, so that no control character reaches a record: a
+        // value is chosen by whoever produced the event.
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, CheckCharacters = false };
         XDocument doc;
-        using (var sr = new StringReader(raw.Xml))
+        using (var sr = new StringReader(SafeText.Printable(raw.Xml, keepLineBreaks: true)))
         using (var xr = XmlReader.Create(sr, settings))
         {
             doc = XDocument.Load(xr);
         }
+
+        foreach (var text in doc.DescendantNodes().OfType<XText>())
+            text.Value = SafeText.Printable(text.Value, keepLineBreaks: true);
+        foreach (var attribute in doc.Descendants().Attributes())
+            attribute.Value = SafeText.Printable(attribute.Value, keepLineBreaks: true);
 
         var root = doc.Root ?? throw new FormatException("Event XML has no root element.");
         var system = root.Element(EventNs + "System")

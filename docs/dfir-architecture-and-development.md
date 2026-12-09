@@ -23,7 +23,7 @@
 
 | 能力域 | 调研项目（GitHub） | 许可证 / GPLv3 兼容 | 维护状态与实现思路 | 依赖与已知问题 | 本项目决策 |
 |---|---|---|---|---|---|
-| **离线 `.evtx` 解析** | [EricZimmerman/evtx](https://github.com/EricZimmerman/evtx)（NuGet: [`evtx`](https://www.nuget.org/packages/evtx)） | MIT（兼容） | 极活跃（2026.11.0，官方推荐 `.NET 10`）。按 `MS-EVEN6` BinXml 规格纯 C# 离线解析，已与 Rust `evtx` 交叉校验，支持损坏块跳过与 WEF 转发日志。 | 无原生 DLL 依赖，跨平台可用；`--vss` 与活日志原始读取仅限 Windows。 | **直接采用**其 `evtx` 库作为核心离线解析器。 |
+| **离线 `.evtx` 解析** | [EricZimmerman/evtx](https://github.com/EricZimmerman/evtx)（NuGet: [`evtx`](https://www.nuget.org/packages/evtx)） | MIT（兼容）；**但其传递依赖 `ServiceStack.Text` 采用 ServiceStack 自有许可（有限、不可转让、可被撤销），与 GPLv3 不兼容**，见 README「Licence of the optional libraries」。分发含该依赖的二进制前须复核；**实测：移除 `ServiceStack.Text.dll` 后任何 `.evtx` 记录都无法解析（测得 61,000 多条全部失败），所以不能只把它从输出中剔除**。 | 极活跃（2026.11.0，官方推荐 `.NET 10`）。按 `MS-EVEN6` BinXml 规格纯 C# 离线解析，已与 Rust `evtx` 交叉校验，支持损坏块跳过与 WEF 转发日志。 | 无原生 DLL 依赖，跨平台可用；`--vss` 与活日志原始读取仅限 Windows。损坏块被**静默**跳过，须由 `EvtxFileChecks` 补查。 | **直接采用**其 `evtx` 库作为核心离线解析器（可选构建，`-p:UseEzEvtx=true`）；**发布的可执行文件不含它**（许可原因，已决定），改由 `Get-WinEvent` 先把 `.evtx` 转成 XML（README 有说明）。 |
 | **离线 `.evtx` 参照** | [omerbenamram/evtx](https://github.com/omerbenamram/evtx) | MIT（兼容） | Rust 经典参考实现，被 `EricZimmerman/evtx` 作为校验基准。 | 跨语言 FFI 引入额外构建与分发成本。 | **不直接引入**；遇到 BinXml 边缘解析差异时作为规范参照。 |
 | **离线注册表解析** | [EricZimmerman/Registry](https://github.com/EricZimmerman/Registry)（NuGet: [`Registry`](https://www.nuget.org/packages/Registry/1.5.2)） | MIT（兼容） | 活跃（2026 年持续更新，配套 [RECmd](https://github.com/EricZimmerman/RECmd) 已支持 `.NET 10`）。支持 `.LOG1`/`.LOG2` 事务日志重放、已删除键值恢复与损坏 Hive 容错。 | 仅需 `netstandard2.0` 兼容环境；需调用 `ProcessTransactionLogs` 才能避免脏 Hive 漏读最新键值。 | **直接采用**，用于离线解析 `SOFTWARE\...\ProfileList`，彻底替代 SMB ACL 猜测。 |
 | **篡改检测与规则思想** | [WithSecureOpenSource/chainsaw](https://github.com/WithSecureOpenSource/chainsaw) | GPL-3.0（兼容） | 活跃（Rust）。除 Sigma 规则外，内置 `analyse gaps` 检测单通道内 `EventRecordID` 断层与异常静默时间窗，专门捕获绕过 [Event 1102](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-1102) 的单条记录删除。 | Rust 二进制，不作为 C# 库依赖。 | **借鉴其 `RecordID` 断层 + 静默时间窗检测算法**，用纯 C# 独立实现为 `Integrity` 模块。 |
@@ -89,7 +89,8 @@
 - **依赖**：仅 `Abstractions`。
 
 #### 模块 3：`LastLogon.Forensics.Evtx`（离线事件日志解析与归一化）
-- **职责**：封装 [EricZimmerman/evtx](https://github.com/EricZimmerman/evtx)，将各渠道原始 `.evtx` 解析并归一化为 `ForensicTimelineEntry` 流，容错跳过损坏块并输出解析错误计数。
+- **职责**：封装 [EricZimmerman/evtx](https://github.com/EricZimmerman/evtx)，将各渠道原始 `.evtx` 解析并归一化为 `ForensicTimelineEntry` 流，容错跳过损坏块并输出解析错误计数。该库对被截断、被擦除的块以及被改动的文件头校验和**不报任何错误，只是少读记录**（实测：截断 3 MB 的日志仍按"完整"读出较少记录且 `ErrorRecords` 为空），因此 `EvtxFileChecks` 用文件头（校验和、块数）与每个块的 `ElfChnk` 签名核对文件本身，差异作为 `ParseIncomplete` 完整性发现上报（仅在 `-p:UseEzEvtx=true` 构建中生效）。
+- **文本可显示性**：证据中的文本由产生证据的一方决定，所有进入界面、终端与导出的文本（事件字段、`manifest.json` 中的名称、案件文件夹名）都经 `SafeText` 处理：控制字符、改变文字顺序的字符与"不显示任何形状"的字符（零宽空格、软连字符、韩文填充符等）显示为替换字符；波斯语与 emoji 所需的连接符保留。
 - **覆盖的渠道与事件映射**：
   - `Security`：`4624`（登录成功，区分 Type 2/3/7/10）、`4625`（失败登录）、`4634`/`4647`（注销）、`4648`（显式凭据横向跳板）、`4672`（特权分配）、`4778`/`4779`（RDP 会话重连/断开）、`4800`/`4801`（锁屏/解锁）、`1102`（安全日志被清除）。
   - `System`：`7001`/`7002`（Winlogon 登录/注销）、`104`（系统日志被清除）、`6005`/`6006`/`6008`（开/关机与异常断电，用于解释无 7002 的未闭合会话）。

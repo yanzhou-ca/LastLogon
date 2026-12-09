@@ -145,7 +145,7 @@ public class ProfileScannerTests
     [InlineData("pc01.other.example", "corp.example", ComputerTarget.Addressing.DomainQualified,
         "entered as the fully qualified name pc01.other.example", "choose Short name")]
     [InlineData("pc01", "", ComputerTarget.Addressing.DomainQualified,
-        "addressed by its short name (pc01) because no DNS domain could be determined", null)]
+        "no DNS domain could be determined", "choose Short name")]
     public void DescribeAddressing_SaysWhichNameTheFailedConnectionUsed(
         string computer, string domain, ComputerTarget.Addressing addressing,
         string expected, string? alsoExpected)

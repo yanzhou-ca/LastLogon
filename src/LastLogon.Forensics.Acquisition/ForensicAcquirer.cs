@@ -1,4 +1,4 @@
-using System.Net.Sockets;
+using LastLogon.Core;
 using LastLogon.Forensics.Abstractions;
 
 namespace LastLogon.Forensics.Acquisition;
@@ -38,44 +38,34 @@ public interface IRemoteArtifactSource
     Task<bool> IsSmbReachableAsync(string host, TimeSpan timeout, CancellationToken cancellationToken);
 
     Task<Stream> OpenReadOnlyAsync(string host, string relativeAdminSharePath, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The path that is recorded as the origin of an artifact. It names the host the way it was
+    /// connected to, which is not always the way it was typed.
+    /// </summary>
+    string DescribeSource(string host, string relativeAdminSharePath);
 }
 
 /// <summary>
 /// Standard Windows SMB read-only artifact source with a fast, genuinely cancellable TCP 445
-/// pre-check (1.5s default) so offline hosts never pin concurrency slots.
+/// pre-check (1.5s default) so offline hosts never pin concurrency slots. Every host name goes
+/// through <see cref="ComputerTarget"/>, like every other connection of the application: a name
+/// that is not a host name, or a short name that cannot be completed with the DNS domain, is
+/// refused before anything is connected to.
 /// </summary>
 public sealed class SmbRemoteArtifactSource : IRemoteArtifactSource
 {
-    public const int SmbPort = 445;
+    public const int SmbPort = TcpPortProbe.SmbPort;
 
     public async Task<bool> IsSmbReachableAsync(string host, TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(timeout);
-
-        try
-        {
-            using var client = new TcpClient();
-            await client.ConnectAsync(host, SmbPort, cts.Token).ConfigureAwait(false);
-            return true;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
+        => await TcpPortProbe.ProbeAsync(host, SmbPort, timeout, cancellationToken).ConfigureAwait(false)
+           == PortProbeOutcome.Open;
 
     public Task<Stream> OpenReadOnlyAsync(string host, string relativeAdminSharePath, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var uncPath = $@"\\{host}\C$\{relativeAdminSharePath.TrimStart('\\', '/')}";
         Stream stream = new FileStream(
-            uncPath,
+            DescribeSource(host, relativeAdminSharePath),
             FileMode.Open,
             FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete,
@@ -83,6 +73,9 @@ public sealed class SmbRemoteArtifactSource : IRemoteArtifactSource
             useAsync: true);
         return Task.FromResult(stream);
     }
+
+    public string DescribeSource(string host, string relativeAdminSharePath)
+        => ComputerTarget.UncPath(host, relativeAdminSharePath.TrimStart('\\', '/'));
 }
 
 /// <summary>
@@ -171,7 +164,23 @@ public sealed class ForensicAcquirer
     {
         var list = new List<ArtifactAcquireResult>();
 
-        var reachable = await _source.IsSmbReachableAsync(host, _probeTimeout, cancellationToken).ConfigureAwait(false);
+        bool reachable;
+        try
+        {
+            reachable = await _source.IsSmbReachableAsync(host, _probeTimeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            // The name cannot be addressed, for example because no DNS domain is known. Nothing was
+            // connected to, and the reason is what this host shows; the other hosts go on as usual.
+            foreach (var t in targets)
+            {
+                list.Add(new ArtifactAcquireResult(
+                    host, t.Kind, t.OutputFileName, ArtifactAcquireStatus.Error, null, ex.Message));
+            }
+            return list;
+        }
+
         if (!reachable)
         {
             foreach (var t in targets)
@@ -196,6 +205,7 @@ public sealed class ForensicAcquirer
                     .OpenReadOnlyAsync(host, target.RelativeAdminSharePath, cancellationToken)
                     .ConfigureAwait(false);
 
+                var origin = _source.DescribeSource(host, target.RelativeAdminSharePath);
                 EvidenceArtifact artifact;
                 lock (writerLock)
                 {
@@ -204,7 +214,7 @@ public sealed class ForensicAcquirer
                         target.Kind,
                         target.OutputFileName,
                         remoteStream,
-                        $@"\\{host}\C$\{target.RelativeAdminSharePath}");
+                        origin);
                 }
 
                 list.Add(new ArtifactAcquireResult(

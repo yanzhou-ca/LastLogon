@@ -77,9 +77,10 @@ public static class IntegrityAnalyzer
                         new[] { prevId, currId }));
                 }
 
-                if (curr.TimeUtc < prev.TimeUtc - opts.ClockRollbackTolerance)
+                // Compared as a difference, which cannot overflow: the time of an event is whatever its producer wrote.
+                var delta = prev.TimeUtc - curr.TimeUtc;
+                if (delta > opts.ClockRollbackTolerance)
                 {
-                    var delta = prev.TimeUtc - curr.TimeUtc;
                     findings.Add(new IntegrityFinding(
                         IntegritySeverity.Warning,
                         IntegrityFindingKind.ClockRollback,

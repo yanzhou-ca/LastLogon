@@ -236,6 +236,26 @@ public class LogonEventScannerTests
         Assert.Equal(LogonQueryStatus.Offline, CompletionFor(updates, "pc01").Status);
     }
 
+    [Fact]
+    public async Task ScanAsync_ReportsAComputerThatCannotBeAddressedAndScansTheOthers()
+    {
+        var source = new DelegateSource((_, _) => Array.Empty<string>());
+        var scanner = new LogonEventScanner(
+            source,
+            portProbe: (computer, _, _) => computer == "pc01"
+                ? throw new InvalidOperationException("The current DNS domain could not be determined.")
+                : Task.FromResult(PortProbeOutcome.Open));
+
+        var updates = await CollectAsync(scanner, new[] { "pc01", "pc02" });
+
+        // The port check refuses a name that cannot be addressed before anything is connected to. That is a
+        // reason to show for this computer, and not a failure that ends the scan of the others.
+        var refused = CompletionFor(updates, "pc01");
+        Assert.Equal(LogonQueryStatus.Error, refused.Status);
+        Assert.Contains("DNS domain", refused.Message);
+        Assert.Equal(LogonQueryStatus.Success, CompletionFor(updates, "pc02").Status);
+    }
+
     // The window shows this in a narrow column, so it is a short phrase and not an enum member name.
     [Theory]
     [InlineData(LogonQueryStatus.Success, "OK")]

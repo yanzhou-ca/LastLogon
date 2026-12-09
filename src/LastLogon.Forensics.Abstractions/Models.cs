@@ -55,7 +55,9 @@ public enum IntegrityFindingKind
     SystemLogCleared,
     RecordIdGap,
     SilentTimeGap,
-    ClockRollback
+    ClockRollback,
+    ParseIncomplete,
+    AcquisitionIncomplete
 }
 
 /// <summary>Immutable descriptor for a single raw artifact file captured in an evidence bundle.</summary>

@@ -40,6 +40,24 @@ internal static class IntegrityModuleTests
             var findings = IntegrityAnalyzer.Analyze(entries);
             TestAssert.Equal(0, findings.Count);
         });
+
+        // The time of an event is written by whoever produced the log. A time at the start of the calendar made the
+        // comparison with the tolerance overflow, which stopped the analysis of the whole case.
+        runner.Test("Integrity: an event at the first instant of the calendar does not stop the analysis", () =>
+        {
+            var t0 = new DateTimeOffset(2026, 11, 15, 10, 0, 0, TimeSpan.Zero);
+            var entries = new[]
+            {
+                Make("PC-01", "Security", 4624, 1, DateTimeOffset.MinValue, ForensicEventCategory.LogonSuccess),
+                Make("PC-01", "Security", 4634, 2, t0, ForensicEventCategory.Logoff),
+                Make("PC-01", "Security", 1102, 3, t0.AddMinutes(1), ForensicEventCategory.LogCleared)
+            };
+
+            var findings = IntegrityAnalyzer.Analyze(entries);
+
+            TestAssert.True(findings.Any(f => f.Kind == IntegrityFindingKind.AuditLogCleared), "the clear is still found");
+            TestAssert.True(!findings.Any(f => f.Kind == IntegrityFindingKind.ClockRollback), "the time moved forward");
+        });
     }
 
     private static ForensicTimelineEntry Make(

@@ -1,5 +1,4 @@
 using System.DirectoryServices.ActiveDirectory;
-using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -84,10 +83,22 @@ public static class ComputerTarget
     public static Task<string> WarmUpDnsDomainAsync()
         => Task.Run(() => DnsDomain);
 
+    /// <summary>Why a short name is refused when no DNS domain is known.</summary>
+    internal const string NoDomainMessage =
+        "The current DNS domain could not be determined. Enter the fully qualified computer name, "
+        + "or choose the short name.";
+
     /// <summary>
-    /// Qualifies <paramref name="computer"/> for a connection. A name that already carries a
+    /// The name that is connected to for <paramref name="computer"/>. A name that already carries a
     /// domain or is <c>localhost</c> is used as it is; a short name is completed with the given DNS
     /// domain unless the short name is asked for.
+    /// <para>
+    /// Every connection is decided here, so what must not be connected to is refused: a name that is
+    /// not a host name (<see cref="ArgumentException"/>) and a short name that cannot be completed
+    /// with a domain (<see cref="InvalidOperationException"/>). Connecting to the short name instead
+    /// would leave it to Windows to resolve it with LLMNR or NetBIOS, which anyone on the same
+    /// network can answer.
+    /// </para>
     /// <para>
     /// The addressing mode can be given explicitly. Callers that have to try both forms, such
     /// as the connection test, must not be influenced by the mode the operator selected.
@@ -99,21 +110,51 @@ public static class ComputerTarget
         Addressing? addressing = null)
     {
         var name = (computer ?? "").Trim();
-        if (name.Contains('.') || name.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return name;
-        if ((addressing ?? _addressing) == Addressing.ShortName) return name;
+        if (!InputParser.IsValidComputerName(name))
+            throw new ArgumentException("Only a computer host name can be connected to.", nameof(computer));
+
+        return TryQualify(name, dnsDomain, addressing, out var host)
+            ? host
+            : throw new InvalidOperationException(NoDomainMessage);
+    }
+
+    /// <summary>
+    /// <see cref="Qualify"/> for a caller that only needs to know whether a name can be connected to,
+    /// for example to show it. When it cannot, <paramref name="host"/> is the name as it was given.
+    /// </summary>
+    public static bool TryQualify(string computer, string? dnsDomain, Addressing? addressing, out string host)
+    {
+        host = (computer ?? "").Trim();
+        if (!InputParser.IsValidComputerName(host)) return false;
+        if (host.Contains('.') || host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        if ((addressing ?? _addressing) == Addressing.ShortName) return true;
 
         var domain = dnsDomain ?? DnsDomain;
-        return IsValidDnsDomain(domain) ? $"{name}.{domain}" : name;
+        if (!IsValidDnsDomain(domain)) return false;
+
+        host = $"{host}.{domain}";
+        return true;
     }
 
     /// <summary>Builds a UNC path into the administrative share of <paramref name="computer"/>.</summary>
     public static string UncPath(string computer, params string[] segments)
-        => UncPathInDomain(computer, DnsDomain, segments);
+        => UncPathInDomain(computer, null, segments);
 
     /// <summary>Builds a UNC path into the administrative share of a computer in a given domain.</summary>
     public static string UncPathInDomain(string computer, string? dnsDomain, params string[] segments)
+        => AdminSharePath(Qualify(computer, dnsDomain), segments);
+
+    /// <summary>
+    /// The path into the administrative share of <paramref name="host"/>, a name that has been
+    /// through <see cref="Qualify"/>. No other code builds such a path, and the name is checked once
+    /// more here, so that no caller can build a path to anything but a host.
+    /// </summary>
+    internal static string AdminSharePath(string host, params string[] segments)
     {
-        var path = @"\\" + Qualify(computer, dnsDomain) + @"\C$";
+        if (!InputParser.IsValidComputerName(host))
+            throw new ArgumentException("Only a computer host name can be connected to.", nameof(host));
+
+        var path = @"\\" + host + @"\C$";
         foreach (var segment in segments)
         {
             if (string.IsNullOrEmpty(segment)) continue;
@@ -150,13 +191,10 @@ public static class ComputerTarget
         var suffix = GetDnsDomainName();
         if (suffix.Contains('.') && IsValidDnsDomain(suffix)) return suffix.Trim().TrimEnd('.');
 
-        // The user's environment and the NetBIOS domain are the last resorts.
-        var domain = Environment.GetEnvironmentVariable("USERDNSDOMAIN");
-        if (string.IsNullOrWhiteSpace(domain))
-            domain = IPGlobalProperties.GetIPGlobalProperties().DomainName;
-
-        domain = domain?.Trim().TrimEnd('.') ?? string.Empty;
-        return IsValidDnsDomain(domain) ? domain : string.Empty;
+        // Nothing else says which domain this computer is in. The environment of the user and the
+        // domain that DHCP hands out can be set by someone else, so they are not used, and a short
+        // name is then refused instead of being sent to a host that someone else chose.
+        return string.Empty;
     }
 
     /// <summary>
@@ -183,16 +221,22 @@ public static class ComputerTarget
         }
     }
 
-    private static string GetDnsDomainName()
+    private static string GetDnsDomainName() => QueryComputerName(ComputerNameType.DnsDomain);
+
+    /// <summary>One of the names that Windows holds for this computer, or an empty string when it has none.</summary>
+    internal static string QueryComputerName(ComputerNameType nameType)
     {
         try
         {
+            // The first call only asks how long the name is. Windows answers it with FALSE and
+            // ERROR_MORE_DATA, so a FALSE answer is the normal outcome and only the size counts.
             uint size = 0;
-            if (!GetComputerNameEx(ComputerNameType.DnsDomain, null, ref size) || size == 0)
+            GetComputerNameEx(nameType, null, ref size);
+            if (size == 0)
                 return string.Empty;
 
             var buffer = new StringBuilder((int)size);
-            return GetComputerNameEx(ComputerNameType.DnsDomain, buffer, ref size)
+            return GetComputerNameEx(nameType, buffer, ref size)
                 ? buffer.ToString()
                 : string.Empty;
         }
@@ -200,7 +244,7 @@ public static class ComputerTarget
         catch (EntryPointNotFoundException) { return string.Empty; }
     }
 
-    private enum ComputerNameType
+    internal enum ComputerNameType
     {
         NetBios = 0,
         DnsHostname = 1,

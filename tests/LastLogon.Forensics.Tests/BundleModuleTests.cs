@@ -76,6 +76,54 @@ internal static class BundleModuleTests
             }
         });
 
+        // manifest.json comes with the bundle, and a bundle can come from anybody. Its text is put on a screen, so it is
+        // made printable when it is read. A path that was changed that way names a file that is not there, which is a
+        // finding: it never opens a different file.
+        runner.Test("Bundle: the text of a manifest is made printable when it is read", () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "ll-bundle-hostile-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "manifest.json"), """
+                    {
+                      "schemaVersion": "1.0",
+                      "caseId": "C-\u202EEVIL",
+                      "createdUtc": "2026-11-15T00:00:00+00:00",
+                      "acquiredBy": "ana\u001b[2Klyst",
+                      "artifacts": [
+                        {
+                          "host": "PC\u202E01",
+                          "kind": "EvtxSecurity",
+                          "relativePath": "raw/PC/Sec\u202Eurity.xml",
+                          "sizeBytes": 1,
+                          "sha256": "00",
+                          "acquiredUtc": "2026-11-15T00:00:00+00:00",
+                          "originalSourcePath": "\\\\PC\\C$\\Win\u200Bdows\\Security.evtx"
+                        }
+                      ]
+                    }
+                    """);
+
+                var reader = new EvidenceBundleReader(dir);
+                var artifact = reader.Manifest.Artifacts.Single();
+                var findings = reader.VerifyHashes();
+
+                TestAssert.Equal("C-\uFFFDEVIL", reader.Manifest.CaseId);
+                TestAssert.Equal("ana\u241B[2Klyst", reader.Manifest.AcquiredBy);
+                TestAssert.Equal("PC\uFFFD01", artifact.Host);
+                TestAssert.Equal("raw/PC/Sec\uFFFDurity.xml", artifact.RelativePath);
+                TestAssert.Equal("\\\\PC\\C$\\Win\uFFFDdows\\Security.evtx", artifact.OriginalSourcePath);
+                TestAssert.Equal(1, findings.Count);
+                TestAssert.Equal(IntegrityFindingKind.MissingArtifact, findings[0].Kind);
+                TestAssert.True(!findings[0].Details.Contains('\u202E'), findings[0].Details);
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        });
+
         runner.Test("Exporter: uses InvariantCulture and neutralizes CSV formula injection", () =>
         {
             var prev = CultureInfo.CurrentCulture;

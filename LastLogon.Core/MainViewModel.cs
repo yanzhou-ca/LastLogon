@@ -255,9 +255,25 @@ public class MainViewModel : INotifyPropertyChanged
         IsSearchingAd = true;
         try
         {
-            var names = await _searchAd(prefix, ou, cts.Token);
+            var found = await _searchAd(prefix, ou, cts.Token);
+
+            // A computer in AD has a short name. A name with a dot is connected to as it is, so a
+            // computer object that is named like a host somewhere else would be sent the credentials
+            // of whoever scans it.
+            var names = found.Where(name => !name.Contains('.')).ToList();
+            var leftOut = found.Count - names.Count;
+            var leftOutText = leftOut == 0
+                ? string.Empty
+                : $"{Plural.Count(leftOut, "name")} with a dot left out, because a computer in AD has a short name.";
+
             if (names.Count > 0)
-                return new AdLoadResult(names, $"{Plural.Count(names.Count, "computer")} loaded from AD.");
+            {
+                var loaded = $"{Plural.Count(names.Count, "computer")} loaded from AD.";
+                return new AdLoadResult(names, leftOut == 0 ? loaded : $"{loaded} {leftOutText}");
+            }
+
+            if (leftOut > 0)
+                return new AdLoadResult(names, $"No computer loaded: {leftOutText}");
 
             return new AdLoadResult(
                 names,

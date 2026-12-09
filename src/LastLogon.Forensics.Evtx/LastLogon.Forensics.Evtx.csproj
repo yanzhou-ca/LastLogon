@@ -11,8 +11,20 @@
   <!-- Optional: pass -p:UseEzEvtx=true on Windows/online to enable EricZimmerman/evtx binary MS-EVEN6 parsing -->
   <PropertyGroup Condition="'$(UseEzEvtx)' == 'true'">
     <DefineConstants>$(DefineConstants);USE_EZ_EVTX</DefineConstants>
+    <!--
+      The package and the packages it brings are recorded with their hashes in packages.ez.lock.json.
+      A release build adds -p:RestoreLockedMode=true, so that it fails when a restore would bring
+      something else than what was recorded.
+    -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath>packages.ez.lock.json</NuGetLockFilePath>
+    <!--
+      A publish for win-x64 restores a second graph, and a lock file that holds only the first one
+      fails a locked restore. Both graphs are always restored, so that both are recorded.
+    -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
   <ItemGroup Condition="'$(UseEzEvtx)' == 'true'">
-    <PackageReference Include="evtx" Version="1.5.2" />
+    <PackageReference Include="evtx" Version="[1.5.2]" />
   </ItemGroup>
 </Project>

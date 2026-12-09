@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Registry": {
+        "type": "Direct",
+        "requested": "[1.5.2, 1.5.2]",
+        "resolved": "1.5.2",
+        "contentHash": "O8PAGq1Nm6VJnYZP5iREJm1bFKbtD+YXDLX4nYxOCoA7N6RKG2tRnVytinUNnwsf2/hZZ2FzwONn7HkJciVcxA==",
+        "dependencies": {
+          "Serilog": "4.2.0"
+        }
+      },
+      "Serilog": {
+        "type": "Transitive",
+        "resolved": "4.2.0",
+        "contentHash": "gmoWVOvKgbME8TYR+gwMf7osROiWAURterc6Rt2dQyX7wtjZYpqFiA/pY6ztjGQKKV62GGCyOcmtP1UKMHgSmA=="
+      },
+      "lastlogon.forensics.abstractions": {
+        "type": "Project"
+      }
+    },
+    "net10.0/win-x64": {}
+  }
+}

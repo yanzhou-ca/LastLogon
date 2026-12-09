@@ -156,8 +156,9 @@ public static class ConnectionTest
     }
 
     /// <summary>
-    /// The addresses that are tried, in the order the operator asked for them. Both forms are
-    /// always produced, because finding out which of them works is the point of the test.
+    /// The addresses that are tried, in the order the operator asked for them. The short name is
+    /// among them only when the operator chose it, and the qualified name is added after it when a
+    /// domain is known, so that the test can show which of the two works.
     /// </summary>
     internal static IEnumerable<string> Candidates(
         string computer,
@@ -171,22 +172,24 @@ public static class ConnectionTest
             yield break;
         }
 
-        var qualified = ComputerTarget.Qualify(
+        var hasQualified = ComputerTarget.TryQualify(
             computer,
             dnsDomain ?? ComputerTarget.DnsDomain,
-            ComputerTarget.Addressing.DomainQualified);
-        var bare = computer;
+            ComputerTarget.Addressing.DomainQualified,
+            out var qualified);
 
         if (mode == ComputerTarget.Addressing.ShortName)
         {
-            yield return bare;
-            if (qualified != bare) yield return qualified;
+            yield return computer;
+            if (hasQualified && qualified != computer) yield return qualified;
+            yield break;
         }
-        else
-        {
-            yield return qualified;
-            if (bare != qualified) yield return bare;
-        }
+
+        // Windows resolves a short name with LLMNR and NetBIOS when DNS does not know it, and
+        // anyone on the network can answer those. So the short name is only tried when the
+        // operator chose it, and without a domain there is nothing else to try.
+        if (!hasQualified) throw new InvalidOperationException(ComputerTarget.NoDomainMessage);
+        yield return qualified;
     }
 
     /// <summary>
@@ -240,7 +243,7 @@ public static class ConnectionTest
 
     private static ConnectionAttempt TryOnce(string address)
     {
-        var path = $@"\\{address}\C$\Users";
+        var path = ComputerTarget.AdminSharePath(address, "Users");
         try
         {
             var folders = Directory.GetDirectories(path);

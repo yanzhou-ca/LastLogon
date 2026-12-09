@@ -8,5 +8,6 @@
   <ItemGroup>
     <ProjectReference Include="..\LastLogon.Forensics.Abstractions\LastLogon.Forensics.Abstractions.csproj" />
     <ProjectReference Include="..\LastLogon.Forensics.Bundle\LastLogon.Forensics.Bundle.csproj" />
+    <ProjectReference Include="..\..\LastLogon.Core\LastLogon.Core.csproj" />
   </ItemGroup>
 </Project>

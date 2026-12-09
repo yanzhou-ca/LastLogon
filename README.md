@@ -37,7 +37,7 @@ Working with the results:
 ## Requirements
 
 - Windows 10 or 11, 64-bit.
-- The **.NET 10 Desktop Runtime** for the framework-dependent download (~0.4 MB). Microsoft supports .NET 10 until 14 November 2028. The self-contained `standalone-win-x64` build (~55–60 MB) bundles the runtime.
+- The **.NET 10 Desktop Runtime** for the framework-dependent download (~0.4 MB). Microsoft supports .NET 10 until 14 November 2028. The self-contained `standalone-win-x64` build (~60 MB) bundles the runtime. It is `LastLogon.exe` and five native WPF libraries that have to stay next to it.
 - Run the tool as an administrator. The account you use needs administrator rights on each target computer.
 - For the login times in **By computer** and **By user**, the target computers need the *Remote Event Log Management* firewall rules enabled. No audit policy is needed. Without the rules both lookups still work and show what they showed before, with the rows marked Approximate and the reason in Details.
 - For **Logon history**, the same firewall rules, and logon auditing turned on.
@@ -59,12 +59,24 @@ dotnet test LastLogon.Tests/LastLogon.Tests.csproj
 # Framework-dependent single file (~0.4 MB) -> publish\win-x64\LastLogon.exe
 dotnet publish LastLogon.csproj -c Release -p:Platform=x64 -r win-x64
 
-# Self-contained single file (~55-60 MB, no runtime needed) -> publish\win-x64-standalone\LastLogon.exe
+# Self-contained (~60 MB, no runtime needed) -> publish\win-x64-standalone\ (LastLogon.exe and five native WPF libraries)
 dotnet publish LastLogon.csproj -c Release -p:PublishProfile=standalone-win-x64
 
 # Generate SHA-256 hash for GitHub Release notes
 Get-FileHash publish\win-x64\LastLogon.exe -Algorithm SHA256
 ```
+
+Add `-p:UseEzEvtx=true` and `-p:UseEzRegistry=true` to a build or publish command to include Eric Zimmerman's `evtx` (it reads binary `.evtx` files) and `Registry` (it reads registry hives) libraries. **Forensic case** needs them to read those files. Without them it reads only event XML and `.reg` exports, and its integrity banner says that a log could not be read. The published executables are built with `-p:UseEzRegistry=true` and without `-p:UseEzEvtx=true`, for the reason in the next paragraph. The versions of the two packages and their hashes are recorded in `packages.ez.lock.json`; add `-p:RestoreLockedMode=true` to make a restore fail when a package is not the one that was recorded. Packages come from nuget.org only (`NuGet.config`).
+
+**Licence of `evtx`.** `evtx` is MIT, but it depends on `ServiceStack.Text`, which is published under [ServiceStack's own terms](https://servicestack.net/terms): a limited, non-transferable licence that ServiceStack can revoke, which is not a free software licence and cannot be combined with GPL code that you pass on. The default build does not contain it, and neither do the published executables, which are built without `-p:UseEzEvtx=true`. A build from source with the flag does. It cannot be left out of such a build: without it no record of a binary `.evtx` file can be read. Read those terms before you share a binary that you built with the flag. (The 3.0.0 executables were built with the flag and contain it.)
+
+**Binary `.evtx` files and the published executables.** They can `acquire` a bundle and `verify` its hashes, but they cannot read the binary `.evtx` files in it, and the integrity banner says so. To analyse the logs, run `LastLogon.Cli verify` on the bundle first, then convert each file to XML in PowerShell, keeping the file name and giving it `.xml` in place of `.evtx` (the name tells which log it is), and analyse the folder of XML files:
+
+```powershell
+& { '<Events>'; Get-WinEvent -Path .\Security.evtx -Oldest | ForEach-Object { $_.ToXml() }; '</Events>' } | Out-File -Encoding utf8 Security.xml
+```
+
+This keeps every character and takes about 16 seconds for 20,000 events. Do not use `wevtutil qe ... /f:xml >` instead: it writes the text in the code page of the console, with no declaration to say so, and loses the characters that the code page does not have, and the reader stops at the first byte that is not valid UTF-8. A folder of XML files has no `manifest.json`, so its integrity banner says that nothing proves it unchanged; the hashes of the bundle that you verified are that proof. To read binary files directly, build from source with the flag.
 
 ## Project layout
 
@@ -78,6 +90,11 @@ Get-FileHash publish\win-x64\LastLogon.exe -Algorithm SHA256
 - The tool only reads. It changes nothing on the computers it checks. To see whether a user is logged in it briefly opens that profile's `NTUSER.DAT` for reading and closes it again, and it reads the access list of each profile folder to match the login records to the folder. It does not do the first for a user whose records say they logged out.
 - The login records of a computer are read under a time limit of their own (10 seconds), and at most 20,000 records are read from each log.
 - It uses the Windows identity you run it under. It stores no credentials.
+- It connects to the computers you name with that identity, and a connection that falls back to NTLM hands the credentials to whatever answers. So it accepts host names only. An IP address is refused, and so is a name under `ipv6-literal.net`. A short name is completed with the DNS domain of your computer, and refused when that domain is not known; **Short name** (`--short-names` in `LastLogon.Cli acquire`) uses the name as it is, and Windows then resolves it in a way that anyone on the network can answer. **Load from AD…** leaves out names with a dot. A full name is used as you typed it, so enter only names that you trust.
+- Windows looks up a name that DNS does not know with LLMNR and NetBIOS when it has a single label, and with multicast DNS when it is one name in front of `.local`, such as `printer.local`; a name like `ws01.corp.local` is not looked up that way. Anyone on the network can answer those. LastLogon completes short names to stay clear of the first two, and a name that you type in full is used as you typed it, so a `host.local` can be answered by multicast DNS. On the computer that runs LastLogon, turn these protocols off: the policy **Turn off multicast name resolution** (DNS Client), NetBIOS over TCP/IP in the adapter settings, and multicast DNS (set `EnableMDNS` to 0 under `HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters`, or block inbound UDP 5353 in the firewall).
+- Run it from a folder that only administrators can write to, for example under `%ProgramFiles%`. It runs with the full administrator token, so a library or program that a standard user can put next to it would run with administrator rights.
+- **Forensic case** reports integrity as OK only for a bundle with a `manifest.json` that lists artifacts, whose artifacts match their hashes and were all read, and whose hosts were all acquired. A log that could not be read, an empty Security or System log, a host that was not acquired and a folder without `manifest.json` are not reported as clean. In a build with `-p:UseEzEvtx=true`, a binary `.evtx` file is also held against its own header: a checksum that does not match, and chunks that the header counts but that are missing or wiped, are reported, because the library that reads the records would otherwise leave them out without a word. `LastLogon.Cli` exits with 3 when `verify`, `analyze` or `correlate` finds a critical problem, such as a cleared log, and with 4 when nothing is critical but nothing proves the case either.
+- The text of the evidence is chosen by whoever produced it, so it is shown, and never carried out. Control characters, characters that reorder text and characters that show as nothing (a zero width space, a soft hyphen, a Hangul filler) are shown as a replacement character, which keeps one name from passing for another. The joiners that Persian and emoji need are kept. This holds for the events, for the names in `manifest.json` and for the names of the folders of a case. The bundle itself keeps the artifacts exactly as they were read.
 - Each computer gets a time limit, and a scan returns at most 50,000 events per computer. A partial result is marked as such.
 
 ## Status

@@ -37,6 +37,35 @@ public class MainViewModelAdLoadTests
         Assert.Equal("1 computer loaded from AD.", result.Message);
     }
 
+    // A computer in AD has a short name. A name with a dot is connected to as it is, so a computer object that
+    // anyone who may create one names like a host somewhere else would be sent the credentials of whoever scans it.
+    [Fact]
+    public async Task LeavesOutNamesWithADotAndSaysSo()
+    {
+        var vm = Make(Finds("PC-1", "attacker.example.com", "10.1.2.3"));
+
+        var result = await vm.LoadFromAdAsync("", null);
+
+        Assert.Equal(new[] { "PC-1" }, result.Names);
+        Assert.Equal(
+            "1 computer loaded from AD. 2 names with a dot left out, because a computer in AD has a short name.",
+            result.Message);
+    }
+
+    // The list the operator typed is only replaced by names that were loaded.
+    [Fact]
+    public async Task ALoadWhereEveryNameHasADotReturnsNoNames()
+    {
+        var vm = Make(Finds("a.example.com"));
+
+        var result = await vm.LoadFromAdAsync("", null);
+
+        Assert.Empty(result.Names);
+        Assert.Equal(
+            "No computer loaded: 1 name with a dot left out, because a computer in AD has a short name.",
+            result.Message);
+    }
+
     [Fact]
     public async Task PassesThePrefixAndTheOuToTheSearch()
     {

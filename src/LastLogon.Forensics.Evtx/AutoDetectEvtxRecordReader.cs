@@ -37,6 +37,17 @@ public sealed class AutoDetectEvtxRecordReader : IEvtxRecordReader
         return true;
     }
 
+    /// <summary>
+    /// What to say when a binary log cannot be read because the build has no reader for it, as the published
+    /// executables have none: how to read it anyway. The conversion goes through Get-WinEvent, because wevtutil
+    /// writes the text in a code page, with no declaration, and loses the characters that the code page does not have.
+    /// </summary>
+    public static string NoBinaryBackendMessage(string host, string channelHint, int length) =>
+        $"Binary .evtx artifact detected for {host}/{channelHint} ({length} bytes), but this build cannot read binary .evtx files. "
+        + "Convert the file to XML that keeps every character, in PowerShell: "
+        + "& { '<Events>'; Get-WinEvent -Path <file.evtx> -Oldest | ForEach-Object { $_.ToXml() }; '</Events>' } | Out-File -Encoding utf8 <file.xml>. "
+        + "Or build from source with -p:UseEzEvtx=true (read the licence note in the README first).";
+
     public IEnumerable<RawEventXml> ReadEvents(
         Stream stream,
         string host,
@@ -50,15 +61,16 @@ public sealed class AutoDetectEvtxRecordReader : IEvtxRecordReader
         stream.CopyTo(buffered);
         var bytes = buffered.ToArray();
         if (bytes.Length == 0)
+        {
+            onParseError?.Invoke($"Empty artifact for {host}/{channelHint} (0 bytes): there is nothing to read.");
             yield break;
+        }
 
         if (HasBinaryEvtxSignature(bytes))
         {
             if (_binaryBackend is null)
             {
-                onParseError?.Invoke(
-                    $"Binary .evtx artifact detected for {host}/{channelHint} ({bytes.Length} bytes), "
-                    + "but no binary EVTX backend is enabled. Rebuild with -p:UseEzEvtx=true (NuGet package 'evtx') to parse binary .evtx files offline.");
+                onParseError?.Invoke(NoBinaryBackendMessage(host, channelHint, bytes.Length));
                 yield break;
             }
 
@@ -92,6 +104,11 @@ public sealed class AutoDetectEvtxRecordReader : IEvtxRecordReader
         public IEnumerable<string> ReadEventXml(Stream binaryEvtxStream, Action<string>? onParseError = null)
         {
             var log = new global::evtx.EventLog(binaryEvtxStream);
+
+            // The library leaves out what it cannot read without a word, so the file is held against its header.
+            foreach (var problem in EvtxFileChecks.Problems(binaryEvtxStream, log.Crc, log.CalculatedCrc, log.ChunkCount))
+                onParseError?.Invoke(problem);
+
             foreach (var record in log.GetEventRecords())
             {
                 string xml;
@@ -106,6 +123,9 @@ public sealed class AutoDetectEvtxRecordReader : IEvtxRecordReader
                 }
                 yield return xml;
             }
+
+            if (EvtxFileChecks.SkippedRecords(log.ErrorRecords) is { } skipped)
+                onParseError?.Invoke(skipped);
         }
     }
 #endif
